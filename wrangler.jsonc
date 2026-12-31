@@ -1,7 +1,7 @@
 {
 "name":"black-crm","main":"worker.mjs","compatibility_date":"2026-01-01",
 "assets":{"directory":"./public","binding":"ASSETS","run_worker_first":true},
-"d1_databases":[{"binding":"DB","database_name":"black-crm","database_id":"00000000-0000-0000-0000-000000000000"}],
+"d1_databases":[{"binding":"DB","database_name":"black-crm","database_id":"80f2b7e8-ab6a-45d0-99c8-4223910099a2"}],
 "triggers":{"crons":["*/15 * * * *"]},
 "vars":{"AI_MODEL":"@cf/meta/llama-3.3-70b-instruct-fp8-fast"}
 }
