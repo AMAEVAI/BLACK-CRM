@@ -1,38 +1,40 @@
 // Bespoke duotone SVG icon set for BLACK CRM (24x24 optical grid, currentColor)
 window.ICONS = {
-  // Primary navigation (rich geometric duotone silhouettes)
+  // Primary navigation (refined optical duotone silhouettes)
   house:
-    '<rect x="3" y="3" width="8" height="10" rx="2.5" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="13" y="3" width="8" height="6" rx="2.5" fill="currentColor" fill-opacity=".08" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="13" y="11" width="8" height="10" rx="2.5" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="3" y="15" width="8" height="6" rx="2.5" fill="currentColor" fill-opacity=".08" stroke="currentColor" stroke-width="1.75"/>',
+    '<path d="M3.5 10.6 11.1 4a1.4 1.4 0 0 1 1.8 0l7.6 6.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M5.5 9.2V19a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9.2" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>' +
+    '<path d="M9.6 21v-5.2a1.4 1.4 0 0 1 1.4-1.4h2a1.4 1.4 0 0 1 1.4 1.4V21" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.6"/>',
   sparkles:
-    '<rect x="3" y="4" width="5" height="15" rx="2" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="9.5" y="4" width="5" height="10" rx="2" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="16" y="4" width="5" height="17" rx="2" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.75"/>',
+    '<rect x="3" y="4.2" width="5" height="15.6" rx="1.8" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.65"/>' +
+    '<rect x="9.5" y="4.2" width="5" height="10.4" rx="1.8" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="1.65"/>' +
+    '<rect x="16" y="4.2" width="5" height="13.2" rx="1.8" fill="currentColor" fill-opacity=".26" stroke="currentColor" stroke-width="1.65"/>' +
+    '<circle cx="18.5" cy="14.5" r=".95" fill="currentColor"/>' +
+    '<circle cx="5.5" cy="16.8" r=".95" fill="currentColor"/>',
   "chart-column":
-    '<rect x="3" y="13" width="4.5" height="8" rx="1.5" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="9.75" y="8" width="4.5" height="13" rx="1.5" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="16.5" y="3" width="4.5" height="18" rx="1.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.75"/>',
+    '<rect x="2.8" y="5" width="18.4" height="14" rx="3" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="1.65"/>' +
+    '<path d="M2.8 9.2h18.4" stroke="currentColor" stroke-width="1.6"/>' +
+    '<path d="M6.8 14.8v-2.1M10.4 14.8v-3.4M14 14.8v-1.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' +
+    '<circle cx="17.3" cy="14" r="1.2" fill="currentColor"/>',
   "message-circle":
-    '<path d="M4.5 11.5a7.5 7.5 0 1 1 13.7 4.2l1.3 4.3-4.6-1.2a7.5 7.5 0 0 1-10.4-7.3Z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>' +
-    '<circle cx="9.2" cy="11.6" r="1.15" fill="currentColor"/>' +
-    '<circle cx="12.2" cy="11.6" r="1.15" fill="currentColor"/>' +
-    '<circle cx="15.2" cy="11.6" r="1.15" fill="currentColor"/>',
+    '<path d="M12 3.2c4.9 0 8.8 3.4 8.8 7.8s-3.9 7.8-8.8 7.8c-1.1 0-2.2-.2-3.2-.5L4.3 20l1.1-3.8A7.4 7.4 0 0 1 3.2 11c0-4.4 3.9-7.8 8.8-7.8Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>' +
+    '<path d="M12 7.6 12.9 10l2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9.9-2.4Z" fill="currentColor"/>',
   bot:
-    '<path d="M12 2.8 19.5 6v5.8c0 4.6-3.1 8.1-7.5 9.4-4.4-1.3-7.5-4.8-7.5-9.4V6L12 2.8Z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>' +
-    '<path d="m8.8 12.1 2.2 2.2 4.4-4.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M12 2.8 19.2 5.8v5.9c0 4.5-3 7.9-7.2 9.4-4.2-1.5-7.2-4.9-7.2-9.4V5.8L12 2.8Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>' +
+    '<path d="M12 2.8v18.3" stroke="currentColor" stroke-width="1.2" stroke-opacity=".22"/>' +
+    '<path d="m8.7 11.9 2.2 2.2 4.5-4.6" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>',
   workflow:
-    '<rect x="3" y="4" width="6.5" height="6.5" rx="2" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="14.5" y="13.5" width="6.5" height="6.5" rx="2" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.75"/>' +
-    '<rect x="14.5" y="4" width="6.5" height="6.5" rx="2" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="1.75"/>' +
-    '<path d="M9.5 7.25h5M6.25 10.5v4.25a2 2 0 0 0 2 2h6.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>',
+    '<circle cx="6" cy="6" r="2.7" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.65"/>' +
+    '<circle cx="18" cy="6" r="2.7" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="1.65"/>' +
+    '<circle cx="18" cy="18" r="2.7" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.65"/>' +
+    '<path d="M8.7 6h6.6M6 8.7v6.3a3 3 0 0 0 3 3h6.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   "folder-closed":
-    '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.2l2 2.2h6.8A2.5 2.5 0 0 1 21 9.7v8.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-11Z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>' +
-    '<path d="M7.5 13h9M7.5 16.2h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    '<path d="M5.5 3.5h8.2l4.8 4.8v10.2a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" fill="currentColor" fill-opacity=".13" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>' +
+    '<path d="M13.5 3.5V8a1 1 0 0 0 1 1h4" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>' +
+    '<path d="M7.5 16v-2.6M10.8 16v-4.2M14.1 16v-1.8" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>',
   settings:
-    '<circle cx="12" cy="12" r="8.2" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="1.75" stroke-dasharray="3.2 2.6"/>' +
-    '<circle cx="12" cy="12" r="3.4" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.75"/>',
+    '<path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.65"/>' +
+    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>',
 
   // UI & actions (crafted duotone)
   "panel-left":
