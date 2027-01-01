@@ -559,14 +559,36 @@ async function execute(db, env, wsId, id) {
   if (!job) return;
   try {
     if (job.action === "Slack") await slack(env, job.name);
-    else if (job.action === "Task")
+    else if (job.action === "Reminder") {
+      // Client reminder stays Pending until owner clicks WhatsApp / Mark sent
       await db.run(
-        "INSERT OR IGNORE INTO tasks(id,workspace_id,name) VALUES(?,?,?)",
-        job.id,
+        "UPDATE jobs SET status='Pending' WHERE id=? AND workspace_id=?",
+        id,
         wsId,
-        job.name,
       );
-    else await report(db, wsId, job.id, job.name);
+      return;
+    } else if (job.action === "Task") {
+      const ref = job.actor?.startsWith("ref:") ? job.actor.slice(4).split(":") : [];
+      const accountId = ref[0] || null;
+      const due = ref[1] || new Date().toISOString().slice(0, 10);
+      const priority = ref[2] === "High" ? "High" : "Normal";
+      await db.batch([
+        db.stmt(
+          "INSERT OR IGNORE INTO tasks(id,workspace_id,name) VALUES(?,?,?)",
+          job.id,
+          wsId,
+          job.name.slice(0, 300),
+        ),
+        db.stmt(
+          "INSERT OR IGNORE INTO followups(task,workspace_id,account,due,priority) VALUES(?,?,?,?,?)",
+          job.id,
+          wsId,
+          accountId,
+          validDate(due) ? due : null,
+          priority,
+        ),
+      ]);
+    } else await report(db, wsId, job.id, job.name);
     await db.run(
       "UPDATE jobs SET status='Done' WHERE id=? AND workspace_id=?",
       id,
@@ -579,6 +601,91 @@ async function execute(db, env, wsId, id) {
       wsId,
     );
   }
+}
+
+async function runReminders(db, env, wsId, locale = "ru") {
+  const ru = locale === "ru";
+  const rules = await db.all(
+    "SELECT * FROM rules WHERE workspace_id=? AND active=1 AND event IN ('PaymentSoon','PaymentOverdue')",
+    wsId,
+  );
+  if (!rules.length) return { created: 0 };
+  const ws = await db.get("SELECT currency FROM workspaces WHERE id=?", wsId);
+  const currency = ws?.currency || "RUB";
+  const deals = await db.all(
+    "SELECT * FROM deals WHERE workspace_id=?",
+    wsId,
+  );
+  const accounts = new Map(
+    (await db.all("SELECT id,name,meta FROM accounts WHERE workspace_id=?", wsId)).map((a) => [a.id, a]),
+  );
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayMs = Date.parse(todayStr);
+  const fmt = (cents) =>
+    (cents / 100).toLocaleString(ru ? "ru-RU" : "en-US", {
+      maximumFractionDigits: 2,
+    }) +
+    " " +
+    currency;
+  let created = 0;
+
+  for (const deal of deals) {
+    const plan = JSON.parse(deal.meta || "{}")._plan;
+    if (!plan?.schedule) continue;
+    const acc = accounts.get(deal.account);
+    const clientName = acc?.name || (ru ? "Клиент" : "Client");
+    for (let idx = 0; idx < plan.schedule.length; idx++) {
+      const row = plan.schedule[idx];
+      const rem = row.cents - (row.paid_cents || 0);
+      if (rem <= 0) continue;
+      const diff = Math.round((Date.parse(row.due) - todayMs) / 86400000);
+      for (const rule of rules) {
+        let match = false;
+        let label = "";
+        let jobId = "";
+        let actor = "";
+        if (rule.event === "PaymentSoon" && diff >= 0 && diff <= rule.threshold) {
+          match = true;
+          jobId = `rem:${rule.id}:${deal.id}:${idx}:${row.due}:soon`;
+          label =
+            rule.action === "Reminder"
+              ? `${deal.name} #${row.n} · ${clientName} · ${fmt(rem)} · ${row.due}`
+              : `${rule.name} · ${clientName} (${deal.name}, ${fmt(rem)}, ${row.due})`;
+          actor =
+            rule.action === "Reminder"
+              ? `wa:${deal.id}:${idx}:soon`
+              : `ref:${deal.account || ""}:${row.due}:Normal`;
+        } else if (rule.event === "PaymentOverdue" && diff <= -rule.threshold) {
+          match = true;
+          const lateDays = -diff;
+          jobId = `rem:${rule.id}:${deal.id}:${idx}:${row.due}:${todayStr}`;
+          label =
+            rule.action === "Reminder"
+              ? `${deal.name} #${row.n} · ${clientName} · ${fmt(rem)} · ${row.due}`
+              : `${rule.name} · ${clientName} (${deal.name}, ${fmt(rem)}, ${ru ? "проср. " + lateDays + " дн." : lateDays + "d late"})`;
+          actor =
+            rule.action === "Reminder"
+              ? `wa:${deal.id}:${idx}:late`
+              : `ref:${deal.account || ""}:${todayStr}:High`;
+        }
+        if (!match) continue;
+        const initialStatus =
+          rule.action === "Reminder" || rule.review ? "Pending" : "Queued";
+        const res = await db.run(
+          "INSERT OR IGNORE INTO jobs(id,workspace_id,name,action,status,actor) VALUES(?,?,?,?,?,?)",
+          jobId,
+          wsId,
+          label,
+          rule.action,
+          initialStatus,
+          actor,
+        );
+        if (res.meta.changes) created++;
+      }
+    }
+  }
+  await drain(db, env, wsId);
+  return { created };
 }
 
 async function drain(db, env, wsId) {
@@ -719,6 +826,7 @@ export async function schedule(env) {
             );
           }
         }
+    await runReminders(db, env, wsId);
     await drain(db, env, wsId);
   }
 }
@@ -1160,7 +1268,7 @@ async function api(req, env) {
   }
 
   check(me.role !== "Viewer", "Read-only access", 403);
-  const id = d.id ? str(d.id, 80) : uid();
+  const id = d.id ? str(d.id, 160) : uid();
 
   if (path === "import") {
     check(
@@ -1251,6 +1359,7 @@ async function api(req, env) {
         wsId,
         ...values,
       );
+    await runReminders(db, env, wsId, me.locale || "en");
   } else if (path === "installment/pay") {
     const dealId = str(d.dealId, 80);
     const index = integer(d.index, 59, 0);
@@ -1319,6 +1428,7 @@ async function api(req, env) {
       deal.version,
     );
     check(res.meta.changes, "Deal changed. Refresh first.", 409);
+    await runReminders(db, env, wsId, me.locale || "en");
   } else if (path === "payment") {
     check(
       validDate(d.day) && d.day <= new Date().toISOString().slice(0, 10),
@@ -1677,11 +1787,24 @@ async function api(req, env) {
         else check(false);
         break;
       case "rule": {
-        const action = pick(d.action, ["Task", "Slack", "Report"]);
+        const action = pick(d.action, ["Task", "Slack", "Report", "Reminder"]);
+        const event = pick(d.event, [
+          "Created",
+          "Decline",
+          "PaymentSoon",
+          "PaymentOverdue",
+        ]);
         check(
           action !== "Slack" || features(env).Slack,
           "Configure Slack first",
         );
+        const threshold = integer(d.threshold, 101, 1);
+        const review =
+          action === "Slack"
+            ? 1
+            : action === "Reminder"
+              ? 0
+              : integer(d.review, 1);
         if (d.id) {
           const existing = await db.get(
             "SELECT id FROM rules WHERE id=? AND workspace_id=?",
@@ -1692,10 +1815,10 @@ async function api(req, env) {
           await db.run(
             "UPDATE rules SET name=?,event=?,threshold=?,action=?,review=? WHERE id=? AND workspace_id=?",
             str(d.name),
-            pick(d.event, ["Created", "Decline"]),
-            integer(d.threshold, 101, 1),
+            event,
+            threshold,
             action,
-            action === "Slack" ? 1 : integer(d.review, 1),
+            review,
             id,
             wsId,
           );
@@ -1705,12 +1828,13 @@ async function api(req, env) {
             id,
             wsId,
             str(d.name),
-            pick(d.event, ["Created", "Decline"]),
-            integer(d.threshold, 101, 1),
+            event,
+            threshold,
             action,
-            action === "Slack" ? 1 : integer(d.review, 1),
+            review,
           );
         }
+        await runReminders(db, env, wsId, me.locale || "en");
         break;
       }
       case "toggle": {
@@ -1720,10 +1844,15 @@ async function api(req, env) {
           wsId,
         );
         check(res.meta.changes, "Rule not found", 404);
+        await runReminders(db, env, wsId, me.locale || "en");
         break;
       }
+      case "automations/run": {
+        const result = await runReminders(db, env, wsId, me.locale || "en");
+        return json(result);
+      }
       case "decision": {
-        const state = pick(d.status, ["Rejected", "Queued"]);
+        const state = pick(d.status, ["Rejected", "Queued", "Done"]);
         const result = await db.run(
           "UPDATE jobs SET status=?,actor=? WHERE id=? AND workspace_id=? AND status IN ('Pending','Failed') AND action<>'Sync'",
           state,

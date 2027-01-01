@@ -19,6 +19,45 @@ export const TEMPLATE_IDS = [
 export function getRecipes(locale = "en") {
   return [
     {
+      id: "pay_soon_wa",
+      title: pick(locale, "Remind client 3 days before due", "Напомнить клиенту за 3 дня до оплаты"),
+      desc: pick(
+        locale,
+        "Prepares a ready WhatsApp reminder for upcoming installment payments.",
+        "Готовит персональное сообщение клиенту в WhatsApp за 3 дня до даты платежа.",
+      ),
+      event: "PaymentSoon",
+      threshold: 3,
+      action: "Reminder",
+      review: 0,
+    },
+    {
+      id: "pay_overdue_wa",
+      title: pick(locale, "Remind client on overdue payment", "Напомнить клиенту при просрочке"),
+      desc: pick(
+        locale,
+        "Prepares a polite overdue WhatsApp message starting day 1 late.",
+        "Готовит вежливое напоминание клиенту с 1-го дня просрочки (без штрафов).",
+      ),
+      event: "PaymentOverdue",
+      threshold: 1,
+      action: "Reminder",
+      review: 0,
+    },
+    {
+      id: "pay_overdue_task",
+      title: pick(locale, "Create urgent task when overdue", "Задача нам при просрочке оплаты"),
+      desc: pick(
+        locale,
+        "Automatically adds a High priority follow-up task linked to the client.",
+        "Автоматически ставит важную задачу с привязкой к клиенту, если платёж просрочен.",
+      ),
+      event: "PaymentOverdue",
+      threshold: 1,
+      action: "Task",
+      review: 0,
+    },
+    {
       id: "welcome_task",
       title: pick(locale, "Call every new client", "Напомнить позвонить новому клиенту"),
       desc: pick(
@@ -33,40 +72,14 @@ export function getRecipes(locale = "en") {
     },
     {
       id: "risk_alert",
-      title: pick(locale, "Alert when client rating drops", "Сигнал, если клиент уходит в риск"),
+      title: pick(locale, "Alert when client rating drops", "Сигнал, если рейтинг упал ниже 60"),
       desc: pick(
         locale,
         "Creates an approval task if a client health rating falls below 60.",
-        "Создаёт задачу на проверку, когда рейтинг клиента падает ниже 60.",
+        "Ставит задачу на проверку, если рейтинг клиента опустился ниже 60.",
       ),
       event: "Decline",
       threshold: 60,
-      action: "Task",
-      review: 1,
-    },
-    {
-      id: "new_client_report",
-      title: pick(locale, "Save snapshot on critical drop", "Снимок показателей при падении ниже 50"),
-      desc: pick(
-        locale,
-        "Captures a PDF-ready business report when health drops below 50.",
-        "Сохраняет отчёт с показателями, если рейтинг стал ниже 50.",
-      ),
-      event: "Decline",
-      threshold: 50,
-      action: "Report",
-      review: 0,
-    },
-    {
-      id: "vip_check",
-      title: pick(locale, "Review low-score new leads", "Проверить нового клиента с низким баллом"),
-      desc: pick(
-        locale,
-        "Queues a task for your approval if a new client starts below 70.",
-        "Ставит задачу на согласование, если новый клиент добавлен с баллом ниже 70.",
-      ),
-      event: "Created",
-      threshold: 70,
       action: "Task",
       review: 1,
     },
@@ -104,18 +117,25 @@ export function getTemplate(id, locale = "en") {
         },
         rules: [
           {
+            name: pick(locale, "Remind client 3 days before due", "Напомнить клиенту за 3 дня до оплаты"),
+            event: "PaymentSoon",
+            threshold: 3,
+            action: "Reminder",
+            review: 0,
+          },
+          {
+            name: pick(locale, "Create urgent task when overdue", "Задача нам при просрочке оплаты"),
+            event: "PaymentOverdue",
+            threshold: 1,
+            action: "Task",
+            review: 0,
+          },
+          {
             name: pick(locale, "Verify new installment client", "Проверить нового клиента по рассрочке"),
             event: "Created",
             threshold: 101,
             action: "Task",
             review: 0,
-          },
-          {
-            name: pick(locale, "Overdue risk follow-up", "Контроль просрочки клиента"),
-            event: "Decline",
-            threshold: 60,
-            action: "Task",
-            review: 1,
           },
         ],
       };

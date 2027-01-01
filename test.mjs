@@ -516,3 +516,69 @@ test("Installment plans: calculator schedule, partial/full pay, auto-close, resc
   assert.equal(sa.payments.length, 3);
   assert.equal(sa.stats.totalCents, 10000000);
 });
+
+test("Synchronous reminders: PaymentSoon, PaymentOverdue, idempotency & urgent task creation", async (t) => {
+  const { signup } = await setup(t);
+  const { api: a } = await signup({
+    email: "rem-a@biz.test",
+    workspaceName: "Rem A",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+  const { api: b } = await signup({
+    email: "rem-b@biz.test",
+    workspaceName: "Rem B",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+
+  await a("account", { name: "Murad", health: 80, meta: { phone: "+79001112233" } });
+  const acc = (await a("state")).accounts[0];
+  const day = (offset) =>
+    new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+
+  // Deal with 1 overdue row (-3 days) and 1 upcoming row (+2 days)
+  await a("deal", {
+    account: acc.id,
+    name: "MacBook Pro",
+    cents: 20000000,
+    stage: "active",
+    close_day: day(30),
+    meta: {
+      _plan: {
+        cost_cents: 18000000,
+        markup_cents: 2000000,
+        down_cents: 0,
+        months: 2,
+        first_due: day(-3),
+        schedule: [
+          { n: 1, due: day(-3), cents: 10000000, paid_cents: 0 },
+          { n: 2, due: day(2), cents: 10000000, paid_cents: 0 },
+        ],
+      },
+    },
+  });
+
+  let sa = await a("state");
+  const remJob = sa.jobs.find((j) => j.action === "Reminder" && j.status === "Pending");
+  assert.ok(remJob, "Expected a pending client reminder job");
+  assert.match(remJob.actor, /^wa:/);
+  // Urgent overdue task created synchronously and linked to client
+  const urgentTask = sa.tasks.find((tk) => tk.priority === "High" && tk.account === acc.id);
+  assert.ok(urgentTask, "Expected High priority overdue task linked to Murad");
+
+  // Running again creates 0 duplicates
+  const rerun = await a("automations/run", {});
+  assert.equal(rerun.created, 0);
+
+  // Cross-tenant B creates 0 reminders from A's deals
+  const bRun = await b("automations/run", {});
+  assert.equal(bRun.created, 0);
+
+  // Mark reminder sent -> status becomes Done
+  await a("decision", { id: remJob.id, status: "Done" });
+  sa = await a("state");
+  assert.equal(sa.jobs.find((j) => j.id === remJob.id).status, "Done");
+});

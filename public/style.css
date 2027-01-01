@@ -2516,3 +2516,36 @@ dialog:has(.contract-view) {
     grid-template-columns: 1fr;
   }
 }
+
+/* Clear ON/OFF toggle & client reminder cards */
+.switch {
+  background: #d5d8e0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.switch.on {
+  background: #16a34a !important;
+}
+.rem-list {
+  display: grid;
+  gap: 8px;
+}
+.rem-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f6f7fa;
+  border: 1px solid #e7e9ef;
+}
+.rem-card b {
+  font-size: 13px;
+}
+.rem-card small {
+  margin-top: 4px;
+  max-width: 68ch;
+  line-height: 1.4;
+}

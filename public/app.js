@@ -571,7 +571,8 @@ function render() {
     "",
     admin(esc(t("process_queue")), "drain", "play", "dark") +
       B(esc(t("refresh")), "refresh", "refresh-cw"),
-    admin(esc(t("new_workflow")), "newrule", "plus", "dark"),
+    admin(esc(t("auto_run_now")), "runauto", "play") +
+      admin(esc(t("new_workflow")), "newrule", "plus", "dark"),
     generate + B(esc(t("download_csv")), "reportsCSV", "download"),
     (db.demo
       ? B(esc(t("reset_demo")), "resetdemo", "rotate-ccw")
@@ -1159,16 +1160,71 @@ function agents() {
   )}</div></div>`;
 }
 
+function reminderInfo(j) {
+  if (!j.actor?.startsWith("wa:")) return null;
+  const [, dealId, idxStr, kind] = j.actor.split(":");
+  const deal = db.deals.find((d) => d.id === dealId);
+  const idx = Number(idxStr);
+  const row = deal?.meta?._plan?.schedule?.[idx];
+  const acc = db.accounts.find((a) => a.id === deal?.account);
+  if (!deal || !row) return null;
+  const rem = row.cents - (row.paid_cents || 0);
+  if (rem <= 0) return null;
+  const phone = dealPhone(deal, acc);
+  const text = t("inst_wa_msg", {
+    client: acc?.name || "",
+    n: row.n,
+    item: deal.name,
+    amount: usd(rem),
+    date: row.due,
+  });
+  return { deal, acc, row, rem, phone, text, wa: waLink(phone, text), late: kind === "late" };
+}
+
 function flows() {
   const recipes = db.recipes || [];
+  const remJobs = db.jobs.filter((j) => j.action === "Reminder" && j.status === "Pending");
+  const remCards = remJobs
+    .map((j) => {
+      const idx = db.jobs.indexOf(j);
+      const info = reminderInfo(j);
+      return `<div class="rem-card">
+        <div>
+          <div class="row"><b>${esc(info ? (info.acc?.name || "—") + " · " + info.deal.name : j.name)}</b>${info ? pill(info.late ? t("inst_late_st") : t("inst_wait_st"), info.late ? "red" : "orange") : ""}</div>
+          <small>${esc(info ? info.text : j.name)}</small>
+        </div>
+        <div class="tools">
+          ${info?.wa ? `<a class="wa-link" href="${esc(info.wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""}
+          ${info ? B(esc(t("rem_copy")), "copyrem:" + idx, "copy", "mini-act") : ""}
+          ${owner ? B(esc(t("rem_mark_sent")), "marksent:" + idx, "check", "dark mini-act") : ""}
+        </div>
+      </div>`;
+    })
+    .join("");
+  const remBlock = card(
+    t("rem_queue_title"),
+    remCards ? `<div class="rem-list">${remCards}</div>` : empty(esc(t("rem_empty"))),
+    owner ? B(esc(t("auto_run_now")), "runauto", "refresh-cw", "mini-act") : "",
+    esc(t("rem_queue_sub")),
+  );
+
   const recipeBlock = owner
     ? card(
         t("recipes_title"),
         `<div class="recipe-grid">${recipes
-          .map(
-            (rc, i) =>
-              `<div class="recipe-card"><div><b>${esc(rc.title)}</b><small>${esc(rc.desc)}</small></div>${B(esc(t("add")), "recipe:" + i, "plus", "dark")}</div>`,
-          )
+          .map((rc, i) => {
+            const exists = db.rules.some(
+              (r) =>
+                r.event === rc.event &&
+                r.threshold === rc.threshold &&
+                r.action === rc.action,
+            );
+            return `<div class="recipe-card"><div><b>${esc(rc.title)}</b><small>${esc(rc.desc)}</small></div>${
+              exists
+                ? pill("✓ " + t("auto_enabled"), "green")
+                : B(esc(t("add")), "recipe:" + i, "plus", "dark")
+            }</div>`;
+          })
           .join("")}</div>`,
         "",
         esc(t("recipes_sub")),
@@ -1178,6 +1234,7 @@ function flows() {
   const x = db.rules[rule] || db.rules[0];
   if (!x)
     return (
+      remBlock +
       recipeBlock +
       card(
         "",
@@ -1188,24 +1245,35 @@ function flows() {
       )
     );
   const idx = db.rules.indexOf(x);
+  const whenText =
+    {
+      Created: t("rule_when_created"),
+      Decline: t("rule_when_decline"),
+      PaymentSoon: t("rule_when_soon"),
+      PaymentOverdue: t("rule_when_overdue"),
+    }[x.event] || x.event;
+  const ifText =
+    x.event === "PaymentSoon"
+      ? t("rule_if_soon", { n: x.threshold })
+      : x.event === "PaymentOverdue"
+        ? t("rule_if_overdue", { n: x.threshold })
+        : x.threshold === 101
+          ? t("rule_if_all")
+          : t("rule_if_below", { n: x.threshold });
+  const revText =
+    x.action === "Reminder"
+      ? t("rule_review_rem")
+      : x.review
+        ? t("rule_review_yes")
+        : t("rule_review_no");
   const nodes = [
-    [
-      t("rule_when"),
-      x.event === "Created" ? t("rule_when_created") : t("rule_when_decline"),
-    ],
-    [
-      t("rule_if"),
-      x.threshold === 101
-        ? t("rule_if_all")
-        : t("rule_if_below", { n: x.threshold }),
-    ],
-    [
-      t("rule_review"),
-      x.review ? t("rule_review_yes") : t("rule_review_no"),
-    ],
+    [t("rule_when"), whenText],
+    [t("rule_if"), ifText],
+    [t("rule_review"), revText],
     [t("rule_then"), actLabel(x.action)],
   ];
   return (
+    remBlock +
     recipeBlock +
     `<div class="split">${card(
       t("workflows"),
@@ -2383,6 +2451,23 @@ async function action(key) {
               }${B(esc(t("delete")), "deljob:" + i, "trash")}</div>`
             : ""),
       );
+    case "runauto": {
+      const res = await request("automations/run", {});
+      if (!res) return;
+      await load();
+      toast(t("auto_ran", { n: res.created }));
+      return;
+    }
+    case "copyrem": {
+      const info = reminderInfo(db.jobs[i]);
+      if (info) {
+        await navigator.clipboard?.writeText(info.text);
+        toast(t("copied"));
+      }
+      return;
+    }
+    case "marksent":
+      return commit("decision", { id: db.jobs[i].id, status: "Done" });
     case "approve":
     case "reject":
       return commit("decision", {
@@ -2395,36 +2480,39 @@ async function action(key) {
       rule = i;
       break;
     case "newrule":
-    case "editrule":
-      return popup(
+    case "editrule": {
+      popup(
         r ? t("edit_workflow") : t("new_workflow"),
         field(t("col_action"), "name", r?.name, "text", `placeholder="${esc(t("rule_title_ph"))}"`) +
           select(
             t("rule_when"),
             "event",
             [
+              ["PaymentSoon", t("rule_when_soon")],
+              ["PaymentOverdue", t("rule_when_overdue")],
               ["Created", t("rule_when_created")],
               ["Decline", t("rule_when_decline")],
             ],
-            r?.event,
+            r?.event || "PaymentSoon",
           ) +
-          field(t("rule_threshold_label"), "threshold", r?.threshold ?? 101, "number", 'min="1" max="101"') +
+          field(t("rule_thresh_soon"), "threshold", r?.threshold ?? 3, "number", 'min="1" max="101"') +
           select(
             t("rule_then"),
             "action",
             [
+              ["Reminder", t("act_Reminder")],
               ["Task", t("act_Task")],
               ["Report", t("act_Report")],
               ["Slack", t("act_Slack")],
             ],
-            r?.action,
+            r?.action || "Reminder",
           ) +
           select(
             t("rule_review"),
             "review",
             [
-              [1, t("rule_review_yes")],
               [0, t("rule_review_no")],
+              [1, t("rule_review_yes")],
             ],
             r?.review ?? 0,
           ) +
@@ -2439,6 +2527,21 @@ async function action(key) {
             },
           ),
       );
+      const rf = modal.querySelector("form");
+      const syncLbl = () => {
+        const ev = rf.elements.event.value;
+        const lbl = rf.elements.threshold.closest("label").firstChild;
+        lbl.textContent =
+          ev === "PaymentSoon"
+            ? t("rule_thresh_soon")
+            : ev === "PaymentOverdue"
+              ? t("rule_thresh_overdue")
+              : t("rule_threshold_label");
+      };
+      rf.elements.event.addEventListener("change", syncLbl);
+      syncLbl();
+      return;
+    }
     case "delrule":
       rule = 0;
       return confirmAction(t("delete"), r.name, "delete", {
