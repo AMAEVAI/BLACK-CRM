@@ -2634,3 +2634,116 @@ dialog:has(.cli-modal) {
 .cli-end {
   flex-shrink: 0;
 }
+
+/* Rich Clients Directory Modal */
+dialog:has(.cli-modal) {
+  width: min(640px, 95vw);
+  max-height: 86vh;
+}
+.cli-modal {
+  display: grid;
+  gap: 12px;
+}
+.cli-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cli-search {
+  flex: 1;
+  min-width: 190px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid #e3e5ec;
+  border-radius: 999px;
+  background: #f8f9fb;
+}
+.cli-search input {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 9px 0 !important;
+  margin: 0 !important;
+  outline: none;
+  box-shadow: none !important;
+}
+.cli-tabs {
+  align-self: flex-start;
+  display: inline-flex;
+  gap: 4px;
+  background: #f2f3f6;
+  padding: 3px;
+  border-radius: 999px;
+}
+.cli-tabs button {
+  min-height: 28px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.cli-list {
+  display: grid;
+  gap: 6px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.cli-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid #eceef2;
+  background: #ffffff;
+  box-shadow: none;
+  text-align: left;
+  white-space: normal;
+  min-height: 56px;
+}
+.cli-row:hover {
+  background: #f6f7fa;
+  border-color: #d6d9e2;
+  box-shadow: none;
+}
+.cli-ava {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: #141518;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.cli-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.cli-info b {
+  font-size: 13.5px;
+  color: #141518;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli-info small {
+  font-size: 11.5px;
+  color: #717580;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli-end {
+  flex-shrink: 0;
+}
