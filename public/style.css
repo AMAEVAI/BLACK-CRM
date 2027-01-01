@@ -324,43 +324,30 @@ section .square {
   display: grid;
   align-content: space-between;
   justify-content: stretch;
-  min-height: clamp(120px, 15.5vh, 185px);
+  min-height: clamp(114px, 13.5vh, 152px);
   position: relative;
   overflow: hidden;
-  font-size: 14px;
-  isolation: isolate;
+  font-size: 13.5px;
+  border: 1px solid #e7e8ec;
+  transition: border-color 0.16s ease, transform 0.16s ease;
 }
 .kpi:hover {
   background: white;
-  transform: translateY(-3px);
+  border-color: #cfd2db;
+  transform: translateY(-2px);
 }
 .kpi b svg,
 .kpi .row > svg {
-  border-radius: 50%;
-  width: 29px;
-  height: 29px;
-  padding: 6px;
-  box-shadow: 0 2px 8px #1111;
-  background: #ffffffaf;
+  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  background: #f3f4f7;
+  box-shadow: none;
 }
 .glow:before,
 .glow:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: radial-gradient(
-    ellipse 52% 96% at 73% -14%,
-    var(--h) 4%,
-    transparent 79%
-  );
-  animation: aura 7s infinite alternate ease-in-out;
-}
-.glow:after {
-  background:
-    radial-gradient(circle at 75% 21%, white 1px, transparent 2px),
-    radial-gradient(circle at 82% 35%, white 1.5px, transparent 2px),
-    radial-gradient(circle at 67% 12%, white 1px, transparent 2px);
+  display: none;
 }
 .pill {
   display: inline-flex;
@@ -1407,13 +1394,14 @@ td {
   }
 }
 .board {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(168px, 1fr));
+  display: flex;
   gap: 10px;
-  overflow: auto;
-  max-height: 395px;
+  overflow-x: auto;
+  padding-bottom: 6px;
 }
 .lane {
+  flex: 1 0 186px;
+  min-width: 186px;
   background: #f6f7f9;
   border-radius: 14px;
   padding: 12px;
@@ -2331,4 +2319,134 @@ aside button.active .ico {
 .empty .ico {
   width: 30px;
   height: 30px;
+}
+
+/* Installment calculator, schedule & printable contract */
+.inst-box {
+  background: #f6f7fa;
+  border: 1px solid #e6e8ef;
+  border-radius: 14px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+.inst-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.inst-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e6e8ef;
+}
+.inst-summary small {
+  margin: 0 0 2px;
+  font-size: 10.5px;
+}
+.inst-summary b {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.inst-progress {
+  height: 7px;
+  border-radius: 99px;
+  background: #ebedf2;
+  overflow: hidden;
+  margin: 8px 0 12px;
+}
+.inst-progress > i {
+  display: block;
+  height: 100%;
+  background: #16a34a;
+  border-radius: 99px;
+}
+.wa-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: #e7f8ee;
+  color: #14703e;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.wa-link:hover {
+  background: #d5f2e1;
+}
+.deal-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 550;
+  background: #ebedf2;
+  color: #2f323b;
+}
+.deal-badge.late {
+  background: #fdebec;
+  color: #b42334;
+}
+dialog:has(.contract-view) {
+  width: min(860px, 96vw);
+  max-height: 90vh;
+}
+.contract-print {
+  display: none;
+}
+@media print {
+  body.printing-contract #app,
+  body.printing-contract dialog,
+  body.printing-contract #toast {
+    display: none !important;
+  }
+  body.printing-contract .contract-print {
+    display: block !important;
+    padding: 24px;
+    color: #000;
+    background: #fff;
+    font: 12px/1.5 Arial, sans-serif;
+  }
+  .contract-print h2 {
+    margin: 0 0 6px;
+    font-size: 18px;
+  }
+  .contract-print table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+  }
+  .contract-print th,
+  .contract-print td {
+    border: 1px solid #999;
+    padding: 6px 8px;
+    text-align: left;
+    font-size: 11.5px;
+  }
+  .cp-sigs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    margin-top: 32px;
+  }
+  .cp-sigs div {
+    border-top: 1px solid #333;
+    padding-top: 6px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 640px) {
+  .inst-grid,
+  .inst-summary {
+    grid-template-columns: 1fr;
+  }
 }

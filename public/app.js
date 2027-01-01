@@ -603,7 +603,86 @@ ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div cl
 }
 
 function kpis(rows, glow = false) {
-  return `<div class="four">${rows.map(([title, v, a, d], i) => `<button class="kpi ${glow ? "glow" : ""}" style="--h:${hues[i]}" data-a="${a}"><div class="row"><b>${I(["circle-dollar-sign", "users", "triangle-alert", "sparkles"][i])}${esc(title)}</b>${I("arrow-up-right")}</div><div class="row"><strong>${v}</strong>${pill(d)}</div></button>`).join("")}</div>`;
+  return `<div class="four">${rows.map(([title, v, a, d, ic], i) => `<button class="kpi ${glow ? "glow" : ""}" style="--h:${hues[i]}" data-a="${a}"><div class="row"><b>${I(ic || ["circle-dollar-sign", "users", "briefcase-business", "check-square"][i])}${esc(title)}</b>${I("arrow-up-right")}</div><div class="row"><strong>${v}</strong>${pill(d)}</div></button>`).join("")}</div>`;
+}
+
+function isInstallmentMode() {
+  return db?.workspace?.template === "installments";
+}
+
+function addMonths(dateStr, m) {
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1 + m, 1));
+  const last = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  dt.setUTCDate(Math.min(d, last));
+  return dt.toISOString().slice(0, 10);
+}
+
+function buildSchedule(totalCents, downCents, months, firstDue) {
+  const balance = Math.max(0, totalCents - downCents);
+  const base = Math.floor(balance / months);
+  const rem = balance - base * months;
+  return Array.from({ length: months }, (_, i) => ({
+    n: i + 1,
+    due: addMonths(firstDue, i),
+    cents: i === months - 1 ? base + rem : base,
+    paid_cents: 0,
+    paid_day: null,
+  }));
+}
+
+function daysBetween(a, b) {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+}
+
+function installmentStats() {
+  const nowDay = today();
+  const limit30 = today(-30);
+  let activeCount = 0,
+    balanceCents = 0,
+    due30Cents = 0,
+    overdueCents = 0;
+  const overdueRows = [];
+  for (const deal of db?.deals || []) {
+    const plan = deal.meta?._plan;
+    if (!plan?.schedule) continue;
+    const acc = db.accounts.find((a) => a.id === deal.account);
+    let unpaidInDeal = 0;
+    plan.schedule.forEach((row, index) => {
+      const rem = row.cents - (row.paid_cents || 0);
+      if (rem <= 0) return;
+      unpaidInDeal += rem;
+      balanceCents += rem;
+      if (row.due < nowDay) {
+        overdueCents += rem;
+        overdueRows.push({
+          deal,
+          account: acc,
+          row,
+          index,
+          remaining: rem,
+          daysLate: daysBetween(row.due, nowDay),
+        });
+      } else if (row.due <= limit30) {
+        due30Cents += rem;
+      }
+    });
+    if (unpaidInDeal > 0) activeCount++;
+  }
+  overdueRows.sort((a, b) => b.daysLate - a.daysLate);
+  return { activeCount, balanceCents, due30Cents, overdueCents, overdueRows };
+}
+
+function waLink(rawPhone, text) {
+  let digits = String(rawPhone || "").replace(/\D+/g, "");
+  if (digits.length === 11 && digits.startsWith("8")) digits = "7" + digits.slice(1);
+  if (!digits) return "";
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+function dealPhone(deal, acc) {
+  const c = db.contacts.find((x) => x.account === acc?.id && x.phone);
+  return acc?.meta?.phone || c?.phone || deal.meta?._plan?.guarantor_phone || "";
 }
 const axis = (xs) =>
   `<div class="axis">${xs.map((x) => `<small>${x}</small>`).join("")}</div>`;
@@ -687,12 +766,15 @@ function brief() {
   const pipeSum = db.deals
     .filter((d) => openIds.has(d.stage))
     .reduce((sum, d) => sum + d.cents, 0);
-  return (
-    (write
-      ? `<div class="quick-bar">${B(esc(t("new_account")), "account", "user-plus", "dark")}${B(esc(t("new_deal")), "deal", "briefcase-business")}${B(esc(t("record_payment")), "payment", "credit-card")}${B(esc(t("new_task")), "task", "check-square")}${owner ? B(esc(t("new_workflow")), "go:5", "workflow") : ""}</div>`
-      : "") +
-    kpis(
-      [
+  const inst = installmentStats();
+  const topKpis = isInstallmentMode()
+    ? [
+        [t("inst_overdue"), usd(inst.overdueCents), "debtors", inst.overdueRows.length + "", "triangle-alert"],
+        [t("inst_due_30"), usd(inst.due30Cents), "go:1", t("days_n", { n: 30 }), "calendar-clock"],
+        [t("inst_portfolio"), usd(inst.balanceCents), "go:1", inst.activeCount + " " + t("deals").toLowerCase(), "briefcase-business"],
+        [t("net_payments"), usd(tr.total), "go:2", t("days_n", { n: days }), "circle-dollar-sign"],
+      ]
+    : [
         [
           t("net_payments"),
           usd(tr.total),
@@ -702,18 +784,23 @@ function brief() {
               ((tr.total / tr.prev - 1) * 100).toFixed(1) +
               "%"
             : t("days_n", { n: days }),
+          "circle-dollar-sign",
         ],
-        [t("active_accounts"), num(s.accounts), "clients", t("all")],
-        [t("open_pipeline"), usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + ""],
+        [t("active_accounts"), num(s.accounts), "clients", t("all"), "users"],
+        [t("open_pipeline"), usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + "", "briefcase-business"],
         [
           t("open_tasks"),
           s.openTasks,
           "go:1",
           db.tasks.filter(overdue).length + " " + t("late"),
+          "check-square",
         ],
-      ],
-      true,
-    ) +
+      ];
+  return (
+    (write
+      ? `<div class="quick-bar">${B(esc(t("new_account")), "account", "user-plus", "dark")}${B(esc(t("new_deal")), "deal", "briefcase-business")}${B(esc(t("record_payment")), "payment", "credit-card")}${B(esc(t("new_task")), "task", "check-square")}${isInstallmentMode() ? B(esc(t("inst_debtors")), "debtors", "calendar-clock") : ""}${owner ? B(esc(t("new_workflow")), "go:5", "workflow") : ""}</div>`
+      : "") +
+    kpis(topKpis) +
     `<div class="grid">
 ${card(t("revenue_overview"), tr.chart, control(esc(t("record_payment")), "payment", "plus") + link("go:2"), esc(db.workspace.currency))}
 ${card(
@@ -758,18 +845,39 @@ const accountList = (items) =>
 
 function insights() {
   const s = db.stats;
+  const inst = installmentStats();
+  const rowKpis = isInstallmentMode()
+    ? [
+        [t("inst_overdue"), inst.overdueRows.length, "debtors", usd(inst.overdueCents), "triangle-alert"],
+        [t("inst_due_30"), usd(inst.due30Cents), "debtors", t("days_n", { n: 30 }), "calendar-clock"],
+        [t("inst_active"), inst.activeCount, "go:1", usd(inst.balanceCents), "briefcase-business"],
+        [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
+      ]
+    : [
+        [t("at_risk"), risk().length, "risk", t("accounts"), "triangle-alert"],
+        [t("unrated"), s.accounts - s.rated, "unrated", t("review"), "users"],
+        [t("pending_approvals"), pending().length, "go:4", t("agents"), "shield"],
+        [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
+      ];
+  const sideCard = isInstallmentMode()
+    ? card(
+        t("inst_debtors"),
+        inst.overdueRows.slice(0, 10).map((row) =>
+          B(
+            `<span>${esc(row.account?.name || "—")}<small>${esc(row.deal.name)} · ${esc(t("inst_days_late", { n: row.daysLate }))}</small></span>${pill(usd(row.remaining), "red")}`,
+            "deal:" + db.deals.indexOf(row.deal),
+            "",
+            "line row",
+          ),
+        ).join("") || empty(esc(t("all_clear"))),
+        link("debtors"),
+        usd(inst.overdueCents),
+      )
+    : card(t("needs_attention"), accountList(risk().slice(0, 12)), link("risk"), esc(t("health_below")));
   return (
-    kpis(
-      [
-        [t("at_risk"), risk().length, "risk", t("accounts")],
-        [t("unrated"), s.accounts - s.rated, "unrated", t("review")],
-        [t("pending_approvals"), pending().length, "go:4", t("agents")],
-        [t("open_tasks"), s.openTasks, "tasks", t("tasks")],
-      ],
-      true,
-    ) +
+    kpis(rowKpis) +
     pipeline() +
-    `<div class="grid">${card(t("tasks"), taskTable(), taskButtons() + '<input class="find" placeholder="' + esc(t("search_tasks")) + '" value="' + esc(query) + '">')}${card(t("needs_attention"), accountList(risk().slice(0, 12)), link("risk"), esc(t("health_below")))}</div>`
+    `<div class="grid">${card(t("tasks"), taskTable(), taskButtons() + '<input class="find" placeholder="' + esc(t("search_tasks")) + '" value="' + esc(query) + '">')}${sideCard}</div>`
   );
 }
 
@@ -778,10 +886,33 @@ function pipeline() {
   const amount = (items) => usd(items.reduce((sum, d) => sum + d.cents, 0));
   const openIds = new Set(stages.filter((s) => s.kind === "open").map((s) => s.id));
   const open = db.deals.filter((d) => openIds.has(d.stage));
+  const nowDay = today();
   const board = stages
     .map((stage) => {
       const items = db.deals.filter((x) => x.stage === stage.id);
-      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => B(esc(x.name) + "<small>" + esc(db.accounts.find((a) => a.id === x.account)?.name || t("unassigned")) + "</small><small>" + usd(x.cents) + " · " + x.close_day + "</small>", "deal:" + db.deals.indexOf(x), "", "deal")).join("")}${write ? B(esc(t("add")), "dealstage:" + stage.id, "plus", "lane-add") : ""}</div>`;
+      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => {
+        const plan = x.meta?._plan;
+        let badge = "";
+        if (plan?.schedule) {
+          const paid = plan.schedule.filter((r) => (r.paid_cents || 0) >= r.cents).length;
+          const late = plan.schedule.some((r) => (r.paid_cents || 0) < r.cents && r.due < nowDay);
+          badge = `<span class="deal-badge ${late ? "late" : ""}">${paid}/${plan.schedule.length}${late ? " · " + esc(t("inst_late_st")) : ""}</span>`;
+        }
+        return B(
+          esc(x.name) +
+            "<small>" +
+            esc(db.accounts.find((a) => a.id === x.account)?.name || t("unassigned")) +
+            "</small><small>" +
+            usd(x.cents) +
+            " · " +
+            x.close_day +
+            "</small>" +
+            badge,
+          "deal:" + db.deals.indexOf(x),
+          "",
+          "deal",
+        );
+      }).join("")}${write ? B(esc(t("add")), "dealstage:" + stage.id, "plus", "lane-add") : ""}</div>`;
     })
     .join("");
   return card(
@@ -1364,6 +1495,244 @@ function clients(kind) {
     ));
 }
 
+function openDebtors() {
+  const inst = installmentStats();
+  const rows = inst.overdueRows.map((item) => {
+    const phone = dealPhone(item.deal, item.account);
+    const msg = t("inst_wa_msg", {
+      client: item.account?.name || "",
+      n: item.row.n,
+      item: item.deal.name,
+      amount: usd(item.remaining),
+      date: item.row.due,
+    });
+    const wa = waLink(phone, msg);
+    return [
+      B(
+        esc(item.account?.name || "—") + "<small>" + esc(item.deal.name) + "</small>",
+        "deal:" + db.deals.indexOf(item.deal),
+        "",
+        "tasklink",
+      ),
+      pill(item.row.due, "red"),
+      pill(t("inst_days_late", { n: item.daysLate }), "red"),
+      usd(item.remaining),
+      `<div class="tools">${
+        wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""
+      }${write ? B(esc(t("inst_accept_pay")), "instpay:" + db.deals.indexOf(item.deal) + ":" + item.index, "check", "dark mini-act") : ""}</div>`,
+    ];
+  });
+  popup(
+    t("inst_debtors") + " · " + usd(inst.overdueCents),
+    grid([t("accounts"), t("col_date"), t("inst_overdue"), t("value"), ""], rows, t("all_clear")),
+  );
+}
+
+function installmentView(deal) {
+  const dIdx = db.deals.indexOf(deal);
+  const acc = db.accounts.find((a) => a.id === deal.account);
+  const plan = deal.meta?._plan;
+  if (!plan?.schedule) return openDealForm(deal);
+  const nowDay = today();
+  const paidSched = plan.schedule.reduce((s, r) => s + (r.paid_cents || 0), 0);
+  const totalSched = plan.schedule.reduce((s, r) => s + r.cents, 0);
+  const left = Math.max(0, totalSched - paidSched);
+  const pct = totalSched ? Math.round((paidSched / totalSched) * 100) : 100;
+  const phone = dealPhone(deal, acc);
+  const rows = plan.schedule.map((row, idx) => {
+    const rem = row.cents - (row.paid_cents || 0);
+    const late = rem > 0 && row.due < nowDay;
+    const status =
+      rem <= 0
+        ? pill(t("inst_paid_st"), "green")
+        : late
+          ? pill(t("inst_days_late", { n: daysBetween(row.due, nowDay) }), "red")
+          : (row.paid_cents || 0) > 0
+            ? pill(t("inst_partial_st"), "orange")
+            : pill(t("inst_wait_st"), "blue");
+    const msg = t("inst_wa_msg", {
+      client: acc?.name || "",
+      n: row.n,
+      item: deal.name,
+      amount: usd(rem),
+      date: row.due,
+    });
+    const wa = rem > 0 ? waLink(phone, msg) : "";
+    return [
+      "#" + row.n,
+      row.due,
+      usd(row.cents),
+      usd(row.paid_cents || 0),
+      status,
+      rem > 0 && write
+        ? `<div class="tools">${B(esc(t("inst_accept_pay")), "instpay:" + dIdx + ":" + idx, "check", "dark mini-act")}${B("", "instmove:" + dIdx + ":" + idx, "calendar-days", "square mini-act", t("inst_reschedule"))}${wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""}</div>`
+        : esc(row.paid_day || ""),
+    ];
+  });
+
+  popup(
+    deal.name,
+    `<div class="contract-view">
+      ${head(
+        esc(acc?.name || t("unassigned")),
+        pill(stageById(deal.stage).name, stageById(deal.stage).color) +
+          B(esc(t("inst_print_contract")), "printcontract:" + dIdx, "printer") +
+          control(esc(t("edit")), "editdeal:" + dIdx, "pencil"),
+      )}
+      <div class="inst-summary">
+        <div><small>${esc(t("inst_total"))}</small><b>${usd(plan.cost_cents + plan.markup_cents)}</b></div>
+        <div><small>${esc(t("inst_down"))}</small><b>${usd(plan.down_cents)}</b></div>
+        <div><small>${esc(t("inst_paid"))} / ${esc(t("inst_left"))}</small><b>${usd(paidSched)} / ${usd(left)}</b></div>
+      </div>
+      <div class="inst-progress"><i style="width:${pct}%"></i></div>
+      <small>${esc(t("inst_no_penalties"))}${plan.guarantor ? " · " + esc(t("inst_guarantor")) + ": " + esc(plan.guarantor) + (plan.guarantor_phone ? " (" + esc(plan.guarantor_phone) + ")" : "") : ""}</small>
+      <div class="detail-block">${head(t("inst_schedule"), pill(pct + "%", pct === 100 ? "green" : "blue"))}${grid(["#", t("col_date"), t("value"), t("inst_paid"), t("col_status"), ""], rows)}</div>
+    </div>`,
+  );
+}
+
+function printContract(deal) {
+  const acc = db.accounts.find((a) => a.id === deal.account);
+  const plan = deal.meta?._plan;
+  if (!plan) return;
+  let el = document.querySelector(".contract-print");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "contract-print";
+    document.body.appendChild(el);
+  }
+  const total = plan.cost_cents + plan.markup_cents;
+  el.innerHTML = `<h2>${esc(t("inst_contract_title"))} · ${esc(deal.name)}</h2>
+    <p><b>${esc(t("inst_seller"))}:</b> ${esc(db.workspace.name)} &nbsp; | &nbsp; <b>${esc(t("inst_buyer"))}:</b> ${esc(acc?.name || "—")}</p>
+    ${plan.guarantor ? `<p><b>${esc(t("inst_guarantor"))}:</b> ${esc(plan.guarantor)} ${esc(plan.guarantor_phone || "")}</p>` : ""}
+    <p><b>${esc(t("inst_cost"))}:</b> ${usd(plan.cost_cents)} · <b>${esc(t("inst_markup"))}:</b> ${usd(plan.markup_cents)} · <b>${esc(t("inst_total"))}:</b> ${usd(total)} · <b>${esc(t("inst_down"))}:</b> ${usd(plan.down_cents)} · <b>${esc(t("inst_remainder"))}:</b> ${usd(total - plan.down_cents)}</p>
+    <p>${esc(t("inst_no_penalties"))}</p>
+    <table><thead><tr><th>#</th><th>${esc(t("col_date"))}</th><th>${esc(t("value"))}</th><th>${esc(t("inst_paid"))}</th></tr></thead>
+    <tbody>${plan.schedule.map((r) => `<tr><td>${r.n}</td><td>${r.due}</td><td>${usd(r.cents)}</td><td>${usd(r.paid_cents || 0)}</td></tr>`).join("")}</tbody></table>
+    <div class="cp-sigs"><div>${esc(t("inst_sig_seller"))}</div><div>${esc(t("inst_sig_buyer"))}</div><div>${esc(t("inst_sig_guarantor"))}</div></div>`;
+  document.body.classList.add("printing-contract");
+  window.print();
+  setTimeout(() => document.body.classList.remove("printing-contract"), 400);
+}
+
+function openDealForm(dItem, defaultStage = "", defaultAccount = "") {
+  const existingPlan = dItem?.meta?._plan || null;
+  const showCalc = isInstallmentMode() || !!existingPlan;
+  const costVal = existingPlan ? existingPlan.cost_cents / 100 : dItem ? dItem.cents / 100 : "";
+  const markupVal = existingPlan ? existingPlan.markup_cents / 100 : 0;
+  const downVal = existingPlan ? existingPlan.down_cents / 100 : 0;
+  const monthsVal = existingPlan ? existingPlan.months : 6;
+  const firstDueVal = existingPlan?.first_due || addMonths(today(), 1);
+  const calcHtml = showCalc
+    ? `<div class="inst-box">
+        <label class="check-line"><input type="checkbox" name="_use_plan" ${existingPlan || isInstallmentMode() ? "checked" : ""}>${esc(t("inst_enable"))}</label>
+        <div class="inst-grid">
+          <label>${esc(t("inst_cost"))} (${esc(db.workspace.currency)})<input name="_cost" type="number" min="0" step="0.01" value="${esc(costVal)}"></label>
+          <label>${esc(t("inst_markup"))} (${esc(db.workspace.currency)})<input name="_markup" type="number" min="0" step="0.01" value="${esc(markupVal)}"></label>
+          <label>${esc(t("inst_down"))} (${esc(db.workspace.currency)})<input name="_down" type="number" min="0" step="0.01" value="${esc(downVal)}"></label>
+          <label>${esc(t("inst_months"))}<input name="_months" type="number" min="1" max="60" value="${esc(monthsVal)}"></label>
+          <label>${esc(t("inst_first_due"))}<input name="_first_due" type="date" value="${esc(firstDueVal)}"></label>
+          <label>${esc(t("inst_guarantor"))}<input name="_guarantor" maxlength="140" value="${esc(existingPlan?.guarantor || "")}"></label>
+          <label>${esc(t("inst_guarantor_phone"))}<input name="_guarantor_phone" maxlength="50" value="${esc(existingPlan?.guarantor_phone || "")}"></label>
+        </div>
+        <div class="inst-summary" id="instLive">
+          <div><small>${esc(t("inst_total"))}</small><b>—</b></div>
+          <div><small>${esc(t("inst_remainder"))}</small><b>—</b></div>
+          <div><small>${esc(t("inst_monthly"))}</small><b>—</b></div>
+        </div>
+      </div>`
+    : "";
+
+  popup(
+    dItem ? t("edit_deal") : t("new_deal"),
+    field(t("opportunity"), "name", dItem?.name) +
+      select(
+        t("accounts"),
+        "account",
+        db.accounts.map((acc) => [acc.id, acc.name]),
+        dItem ? dItem.account : defaultAccount,
+      ) +
+      (showCalc
+        ? ""
+        : field(
+            t("value") + " · " + db.workspace.currency,
+            "value",
+            dItem ? dItem.cents / 100 : "",
+            "number",
+            'min="0" step=".01"',
+          )) +
+      select(
+        t("stage"),
+        "stage",
+        stagesList().map((st) => [st.id, st.name]),
+        defaultStage || dItem?.stage || stagesList()[0]?.id,
+      ) +
+      field(t("close_date"), "close_day", dItem?.close_day || today(), "date") +
+      calcHtml +
+      renderCustomInputs("deal", dItem?.meta) +
+      (dItem ? admin(esc(t("delete")), "deldeal:" + db.deals.indexOf(dItem), "trash") : ""),
+    (d, form) => {
+      const meta = collectMeta("deal", form);
+      let cents = Math.round(Number(d.value || 0) * 100);
+      if (showCalc && form.elements._use_plan?.checked) {
+        const costC = Math.round(Number(form.elements._cost.value || 0) * 100);
+        const markupC = Math.round(Number(form.elements._markup.value || 0) * 100);
+        const downC = Math.round(Number(form.elements._down.value || 0) * 100);
+        const months = Math.max(1, Math.min(60, Math.round(Number(form.elements._months.value || 1))));
+        const firstDue = form.elements._first_due.value || addMonths(today(), 1);
+        cents = costC + markupC;
+        const reuse =
+          existingPlan &&
+          existingPlan.cost_cents === costC &&
+          existingPlan.markup_cents === markupC &&
+          existingPlan.down_cents === downC &&
+          existingPlan.months === months &&
+          existingPlan.first_due === firstDue;
+        meta._plan = {
+          cost_cents: costC,
+          markup_cents: markupC,
+          down_cents: downC,
+          months,
+          first_due: firstDue,
+          guarantor: form.elements._guarantor.value.trim(),
+          guarantor_phone: form.elements._guarantor_phone.value.trim(),
+          schedule: reuse ? existingPlan.schedule : buildSchedule(cents, downC, months, firstDue),
+        };
+      }
+      return commit("deal", {
+        account: d.account,
+        name: d.name,
+        stage: d.stage,
+        close_day: d.close_day,
+        cents,
+        meta,
+        id: dItem?.id,
+        version: dItem?.version,
+      });
+    },
+  );
+  if (showCalc) {
+    const form = modal.querySelector("form");
+    const updateLive = () => {
+      const c = Math.round(Number(form.elements._cost.value || 0) * 100);
+      const mk = Math.round(Number(form.elements._markup.value || 0) * 100);
+      const dw = Math.round(Number(form.elements._down.value || 0) * 100);
+      const mo = Math.max(1, Math.round(Number(form.elements._months.value || 1)));
+      const tot = c + mk;
+      const rem = Math.max(0, tot - dw);
+      const live = $("#instLive");
+      if (live) {
+        const bs = live.querySelectorAll("b");
+        bs[0].textContent = usd(tot);
+        bs[1].textContent = usd(rem);
+        bs[2].textContent = usd(Math.round(rem / mo));
+      }
+    };
+    form.addEventListener("input", updateLive);
+    updateLive();
+  }
+}
+
 async function action(key) {
   const [a, s] = key.split(":"),
     i = Number(s),
@@ -1660,6 +2029,67 @@ async function action(key) {
         kind: "deal",
         id: db.deals[i].id,
       });
+    case "debtors":
+      return openDebtors();
+    case "printcontract":
+      return printContract(db.deals[i]);
+    case "instpay": {
+      const [, ds, rs] = key.split(":");
+      const deal = db.deals[Number(ds)];
+      const idx = Number(rs);
+      const row = deal?.meta?._plan?.schedule?.[idx];
+      if (!row) return;
+      const rem = row.cents - (row.paid_cents || 0);
+      return popup(
+        t("inst_accept_pay") + " · #" + row.n,
+        field(
+          db.workspace.currency,
+          "value",
+          rem / 100,
+          "number",
+          `min="0.01" max="${rem / 100}" step="0.01"`,
+        ) +
+          field(t("received_date"), "day", today(), "date", `max="${today()}"`) +
+          field(t("reference"), "memo", `${deal.name} · #${row.n}/${deal.meta._plan.schedule.length}`),
+        (d) =>
+          commit(
+            "installment/pay",
+            {
+              dealId: deal.id,
+              index: idx,
+              cents: Math.round(Number(d.value) * 100),
+              day: d.day,
+              memo: d.memo,
+            },
+            () => {
+              const updated = db.deals.find((x) => x.id === deal.id);
+              if (updated) installmentView(updated);
+            },
+          ),
+      );
+    }
+    case "instmove": {
+      const [, ds, rs] = key.split(":");
+      const deal = db.deals[Number(ds)];
+      const idx = Number(rs);
+      const row = deal?.meta?._plan?.schedule?.[idx];
+      if (!row) return;
+      return popup(
+        t("inst_reschedule") + " · #" + row.n,
+        field(t("col_date"), "due", row.due, "date"),
+        (d) =>
+          commit(
+            "installment/reschedule",
+            { dealId: deal.id, index: idx, due: d.due },
+            () => {
+              const updated = db.deals.find((x) => x.id === deal.id);
+              if (updated) installmentView(updated);
+            },
+          ),
+      );
+    }
+    case "editdeal":
+      return openDealForm(db.deals[i]);
     case "accountdeal":
     case "dealstage":
     case "deal": {
@@ -1678,43 +2108,8 @@ async function action(key) {
           t("new_account"),
           control(esc(t("new_account")), "account", "plus", "dark"),
         );
-      return popup(
-        dItem ? t("edit_deal") : t("new_deal"),
-        field(t("opportunity"), "name", dItem?.name) +
-          select(
-            t("accounts"),
-            "account",
-            db.accounts.map((acc) => [acc.id, acc.name]),
-            dItem ? dItem.account : x?.id,
-          ) +
-          field(
-            t("value") + " · " + db.workspace.currency,
-            "value",
-            dItem ? dItem.cents / 100 : "",
-            "number",
-            'min="0" step=".01"',
-          ) +
-          select(
-            t("stage"),
-            "stage",
-            stagesList().map((st) => [st.id, st.name]),
-            a === "dealstage" ? s : dItem?.stage || stagesList()[0]?.id,
-          ) +
-          field(t("close_date"), "close_day", dItem?.close_day || today(), "date") +
-          renderCustomInputs("deal", dItem?.meta) +
-          (dItem ? admin(esc(t("delete")), "deldeal:" + i, "trash") : ""),
-        (d, form) =>
-          commit("deal", {
-            account: d.account,
-            name: d.name,
-            stage: d.stage,
-            close_day: d.close_day,
-            cents: Math.round(d.value * 100),
-            meta: collectMeta("deal", form),
-            id: dItem?.id,
-            version: dItem?.version,
-          }),
-      );
+      if (a === "deal" && dItem?.meta?._plan) return installmentView(dItem);
+      return openDealForm(dItem, a === "dealstage" ? s : "", x?.id || "");
     }
     case "payment":
       if (!db.accounts.length)

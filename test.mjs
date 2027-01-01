@@ -422,3 +422,97 @@ test("Universal presets, recipes, built-in assistant and deleting reports/jobs/c
   assert.equal(s.reports.length, 0);
   assert.equal(s.jobs.length, 0);
 });
+
+test("Installment plans: calculator schedule, partial/full pay, auto-close, reschedule & isolation", async (t) => {
+  const { signup } = await setup(t);
+  const { api: a } = await signup({
+    email: "inst-a@biz.test",
+    workspaceName: "Rassrochka A",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+  const { api: b } = await signup({
+    email: "inst-b@biz.test",
+    workspaceName: "Rassrochka B",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+  await a("account", { name: "Ali", health: 85, meta: { phone: "+79001112233" } });
+  const acc = (await a("state")).accounts[0];
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Down payment exceeding total rejected
+  await a(
+    "deal",
+    {
+      account: acc.id,
+      name: "Bad",
+      cents: 100000,
+      stage: "active",
+      close_day: today,
+      meta: {
+        _plan: {
+          cost_cents: 80000,
+          markup_cents: 20000,
+          down_cents: 150000,
+          months: 2,
+          first_due: today,
+          schedule: [
+            { n: 1, due: today, cents: 0, paid_cents: 0 },
+            { n: 2, due: today, cents: 0, paid_cents: 0 },
+          ],
+        },
+      },
+    },
+    400,
+  );
+
+  await a("deal", {
+    account: acc.id,
+    name: "iPhone 16 Pro",
+    cents: 12000000,
+    stage: "active",
+    close_day: today,
+    meta: {
+      _plan: {
+        cost_cents: 10000000,
+        markup_cents: 2000000,
+        down_cents: 2000000,
+        months: 2,
+        first_due: "2026-12-01",
+        guarantor: "Said",
+        guarantor_phone: "+79009998877",
+        schedule: [
+          { n: 1, due: "2026-12-01", cents: 5000000, paid_cents: 0 },
+          { n: 2, due: "2027-01-01", cents: 5000000, paid_cents: 0 },
+        ],
+      },
+    },
+  });
+  let deal = (await a("state")).deals[0];
+
+  // Cross-tenant cannot pay or reschedule
+  await b("installment/pay", { dealId: deal.id, index: 0, cents: 100000, day: today }, 404);
+  await b("installment/reschedule", { dealId: deal.id, index: 1, due: "2027-02-01" }, 404);
+
+  // Reschedule installment #2 only
+  await a("installment/reschedule", { dealId: deal.id, index: 1, due: "2027-02-15" });
+  deal = (await a("state")).deals[0];
+  assert.equal(deal.meta._plan.schedule[0].due, "2026-12-01");
+  assert.equal(deal.meta._plan.schedule[1].due, "2027-02-15");
+
+  // Partial pay #1, cannot overpay remaining
+  await a("installment/pay", { dealId: deal.id, index: 0, cents: 2000000, day: today });
+  await a("installment/pay", { dealId: deal.id, index: 0, cents: 4000000, day: today }, 400);
+  assert.equal((await a("state")).deals[0].stage, "active");
+
+  // Finish #1 and #2 -> auto-moves to won
+  await a("installment/pay", { dealId: deal.id, index: 0, cents: 3000000, day: today });
+  await a("installment/pay", { dealId: deal.id, index: 1, cents: 5000000, day: today });
+  const sa = await a("state");
+  assert.equal(sa.deals[0].stage, "won");
+  assert.equal(sa.payments.length, 3);
+  assert.equal(sa.stats.totalCents, 10000000);
+});

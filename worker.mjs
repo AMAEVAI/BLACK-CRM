@@ -218,7 +218,46 @@ function validateFields(raw) {
   return out;
 }
 
-function validateMeta(raw, defs) {
+function validatePlan(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const cost = integer(raw.cost_cents ?? 0, 99999999999, 0);
+  const markup = integer(raw.markup_cents ?? 0, 99999999999, 0);
+  const down = integer(raw.down_cents ?? 0, 99999999999, 0);
+  const months = integer(raw.months ?? 1, 60, 1);
+  const total = cost + markup;
+  check(down <= total, "Down payment cannot exceed total");
+  const first_due = str(raw.first_due || "", 10);
+  check(validDate(first_due), "Invalid first payment date");
+  check(Array.isArray(raw.schedule) && raw.schedule.length >= 1 && raw.schedule.length <= 60, "Invalid payment schedule");
+  const schedule = raw.schedule.map((row, idx) => {
+    check(row && typeof row === "object", "Invalid schedule row");
+    const due = str(row.due || "", 10);
+    check(validDate(due), "Invalid installment date");
+    const cents = integer(row.cents, 99999999999, 0);
+    const paid_cents = integer(row.paid_cents ?? 0, cents, 0);
+    const paid_day = row.paid_day ? str(row.paid_day, 10) : null;
+    check(!paid_day || validDate(paid_day), "Invalid paid date");
+    return {
+      n: idx + 1,
+      due,
+      cents,
+      paid_cents,
+      paid_day,
+    };
+  });
+  return {
+    cost_cents: cost,
+    markup_cents: markup,
+    down_cents: down,
+    months,
+    first_due,
+    guarantor: str(raw.guarantor || "", 140, true),
+    guarantor_phone: str(raw.guarantor_phone || "", 50, true),
+    schedule,
+  };
+}
+
+function validateMeta(raw, defs, allowPlan = false) {
   if (raw === undefined || raw === null) raw = {};
   check(
     typeof raw === "object" && !Array.isArray(raw),
@@ -226,7 +265,10 @@ function validateMeta(raw, defs) {
   );
   const byKey = new Map(defs.map((d) => [d.key, d]));
   for (const k of Object.keys(raw))
-    check(byKey.has(k), "Unknown custom field: " + k);
+    check(
+      byKey.has(k) || (allowPlan && k === "_plan"),
+      "Unknown custom field: " + k,
+    );
   const out = {};
   for (const def of defs) {
     const v = raw[def.key];
@@ -261,6 +303,7 @@ function validateMeta(raw, defs) {
       out[def.key] = v;
     }
   }
+  if (allowPlan && raw._plan) out._plan = validatePlan(raw._plan);
   return JSON.stringify(out);
 }
 
@@ -1174,7 +1217,7 @@ async function api(req, env) {
     await drain(db, env, wsId);
   } else if (path === "deal") {
     const stageIds = ws.stages.map((s) => s.id);
-    const meta = validateMeta(d.meta, ws.fields.deal);
+    const meta = validateMeta(d.meta, ws.fields.deal, true);
     const values = [
       str(d.account),
       str(d.name),
@@ -1208,6 +1251,74 @@ async function api(req, env) {
         wsId,
         ...values,
       );
+  } else if (path === "installment/pay") {
+    const dealId = str(d.dealId, 80);
+    const index = integer(d.index, 59, 0);
+    const payDay = str(d.day, 10);
+    check(validDate(payDay) && payDay <= new Date().toISOString().slice(0, 10), "Invalid payment date");
+    const deal = await db.get(
+      "SELECT * FROM deals WHERE id=? AND workspace_id=?",
+      dealId,
+      wsId,
+    );
+    check(deal, "Deal not found", 404);
+    const meta = JSON.parse(deal.meta || "{}");
+    const plan = meta._plan;
+    check(plan && Array.isArray(plan.schedule) && plan.schedule[index], "Installment not found", 404);
+    const row = plan.schedule[index];
+    const remaining = row.cents - (row.paid_cents || 0);
+    check(remaining > 0, "Installment already paid", 409);
+    const cents = integer(d.cents, remaining, 1);
+    row.paid_cents = (row.paid_cents || 0) + cents;
+    row.paid_day = payDay;
+    const allPaid = plan.schedule.every((r) => (r.paid_cents || 0) >= r.cents);
+    const wonStage = ws.stages.find((s) => s.kind === "won")?.id;
+    const nextStage = allPaid && wonStage ? wonStage : deal.stage;
+    const memo = str(d.memo || `${deal.name} · #${row.n}/${plan.schedule.length}`, 160);
+    const res = await db.batch([
+      db.stmt(
+        "UPDATE deals SET meta=?,stage=?,version=version+1 WHERE id=? AND workspace_id=? AND version=?",
+        JSON.stringify(meta),
+        nextStage,
+        dealId,
+        wsId,
+        deal.version,
+      ),
+      db.stmt(
+        "INSERT INTO payments(id,workspace_id,account,cents,currency,day,source,memo) VALUES(?,?,?,?,?,?,'Installment',?)",
+        uid(),
+        wsId,
+        deal.account,
+        cents,
+        ws.currency,
+        payDay,
+        memo,
+      ),
+    ]);
+    check(res[0].meta.changes, "Deal changed. Refresh first.", 409);
+  } else if (path === "installment/reschedule") {
+    const dealId = str(d.dealId, 80);
+    const index = integer(d.index, 59, 0);
+    const newDue = str(d.due, 10);
+    check(validDate(newDue), "Invalid due date");
+    const deal = await db.get(
+      "SELECT * FROM deals WHERE id=? AND workspace_id=?",
+      dealId,
+      wsId,
+    );
+    check(deal, "Deal not found", 404);
+    const meta = JSON.parse(deal.meta || "{}");
+    const plan = meta._plan;
+    check(plan && Array.isArray(plan.schedule) && plan.schedule[index], "Installment not found", 404);
+    plan.schedule[index].due = newDue;
+    const res = await db.run(
+      "UPDATE deals SET meta=?,version=version+1 WHERE id=? AND workspace_id=? AND version=?",
+      JSON.stringify(meta),
+      dealId,
+      wsId,
+      deal.version,
+    );
+    check(res.meta.changes, "Deal changed. Refresh first.", 409);
   } else if (path === "payment") {
     check(
       validDate(d.day) && d.day <= new Date().toISOString().slice(0, 10),
