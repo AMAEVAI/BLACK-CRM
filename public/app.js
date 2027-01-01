@@ -1728,30 +1728,102 @@ function confirmAction(title, text, path, data) {
   );
 }
 
-function clients(kind) {
-  const items =
-    kind === "risk"
+function clients(kind = "clients") {
+  let active = kind === "risk" ? "risk" : kind === "unrated" ? "unrated" : "all";
+  let q = "";
+  const listFor = (f) =>
+    f === "risk"
       ? risk()
-      : kind === "unrated"
+      : f === "unrated"
         ? db.accounts.filter((a) => a.health === null)
         : db.accounts;
+
+  const paintRows = () => {
+    const items = listFor(active).filter((a) =>
+      (a.name + " " + a.email + " " + Object.values(a.meta || {}).join(" "))
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+    );
+    const box = $("#matches");
+    if (!box) return;
+    box.innerHTML = items.length
+      ? items
+          .map((a) => {
+            const idx = db.accounts.indexOf(a);
+            const init = a.name
+              .trim()
+              .split(/\s+/)
+              .map((w) => w[0] || "")
+              .join("")
+              .slice(0, 2)
+              .toUpperCase() || "?";
+            const paid = db.payments
+              .filter((p) => p.account === a.id)
+              .reduce((s, p) => s + p.cents, 0);
+            const dealsN = db.deals.filter((d) => d.account === a.id).length;
+            const contact =
+              a.meta?.phone ||
+              a.email ||
+              db.contacts.find((c) => c.account === a.id)?.phone ||
+              a.meta?.city ||
+              a.meta?.channel ||
+              "";
+            const sub = [
+              contact,
+              dealsN ? dealsN + " " + (I18N.get() === "ru" ? "сд." : "deals") : "",
+              paid ? usd(paid) : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const hp =
+              a.health === null
+                ? pill(t("unrated"))
+                : pill(a.health, a.health < 60 ? "red" : a.health >= 80 ? "green" : "orange");
+            return `<button type="button" class="cli-row" data-a="account:${idx}">
+              <span class="cli-ava">${esc(init)}</span>
+              <span class="cli-info"><b>${esc(a.name)}</b><small>${esc(sub || t("no_entries"))}</small></span>
+              <span class="cli-end">${hp}</span>
+            </button>`;
+          })
+          .join("")
+      : empty(esc(t("no_records")));
+    refresh();
+  };
+
+  const ru = I18N.get() === "ru";
   popup(
-    t("accounts") + " · " + items.length,
-    control(esc(t("new_account")), "account", "plus", "dark") +
-      B(esc(t("export")), "accountsCSV", "download") +
-      control(esc(t("import")), "import", "upload") +
-      '<input id="lookup" placeholder="' + esc(t("search_placeholder")) + '"><div id="matches">' +
-      accountList(items) +
-      "</div>",
+    tu("clients") + " · " + db.accounts.length,
+    `<div class="cli-modal">
+      <div class="cli-bar">
+        <div class="cli-search">${I("search", 15)}<input id="lookup" placeholder="${esc(ru ? "Поиск по имени, email, телефону…" : "Search name, email, phone…")}"></div>
+        <div class="tools">
+          ${control(esc(tu("newClient")), "account", "plus", "dark")}
+          ${B("", "accountsCSV", "download", "square", t("export"))}
+          ${write ? B("", "import", "upload", "square", t("import")) : ""}
+        </div>
+      </div>
+      <div class="seg cli-tabs">
+        <button type="button" data-cf="all" class="${active === "all" ? "dark" : ""}">${esc(t("all"))} · ${db.accounts.length}</button>
+        <button type="button" data-cf="risk" class="${active === "risk" ? "dark" : ""}">${esc(t("at_risk"))} · ${risk().length}</button>
+        <button type="button" data-cf="unrated" class="${active === "unrated" ? "dark" : ""}">${esc(t("unrated"))} · ${db.accounts.filter((a) => a.health === null).length}</button>
+      </div>
+      <div id="matches" class="cli-list"></div>
+    </div>`,
   );
-  $("#lookup").oninput = (e) =>
-    ($("#matches").innerHTML = accountList(
-      items.filter((x) =>
-        (x.name + " " + x.email)
-          .toLowerCase()
-          .includes(e.target.value.toLowerCase()),
-      ),
-    ));
+  $("#lookup").oninput = (e) => {
+    q = e.target.value;
+    paintRows();
+  };
+  modal.querySelectorAll("[data-cf]").forEach((btn) => {
+    btn.onclick = () => {
+      active = btn.dataset.cf;
+      modal.querySelectorAll("[data-cf]").forEach((b) =>
+        b.classList.toggle("dark", b === btn),
+      );
+      paintRows();
+    };
+  });
+  paintRows();
 }
 
 function openDebtors() {
