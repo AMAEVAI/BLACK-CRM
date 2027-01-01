@@ -1218,7 +1218,7 @@ function pipeline() {
   const board = stages
     .map((stage) => {
       const items = db.deals.filter((x) => x.stage === stage.id);
-      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => {
+      return `<div class="lane" data-stage="${esc(stage.id)}" data-color="${esc(stage.color)}"><div class="row"><b class="lane-title"><i class="stage-dot"></i>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => {
         const plan = x.meta?._plan;
         let badge = "";
         if (plan?.schedule) {
@@ -1844,12 +1844,22 @@ function openBusinessSetup() {
   let curName = db.workspace.name;
   let curCurrency = db.workspace.currency;
 
+  const colorMeta = [
+    ["purple", "Фиолетовый", "#7c5cff"],
+    ["blue", "Синий", "#2f7df6"],
+    ["orange", "Оранжевый", "#f59e0b"],
+    ["green", "Зелёный", "#16a34a"],
+    ["red", "Красный", "#ef4444"],
+  ];
+
   const paint = () => {
     const stageRow = (s, i) =>
-      `<div class="setup-row" data-si="${i}">
+      `<div class="setup-row" data-si="${i}" data-color="${esc(s.color)}">
         <input data-sf="name" value="${esc(s.name)}" maxlength="40" placeholder="${esc(t("stage_name"))}" required>
         <select data-sf="kind">${["open", "won", "lost"].map((k) => `<option value="${k}" ${s.kind === k ? "selected" : ""}>${esc(t("kind_" + k))}</option>`).join("")}</select>
-        <select data-sf="color">${["purple", "blue", "orange", "green", "red"].map((c) => `<option value="${c}" ${s.color === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+        <div class="color-swatches" role="radiogroup" aria-label="Цвет этапа">
+          ${colorMeta.map(([cid, label, hex]) => `<button type="button" class="swatch ${s.color === cid ? "on" : ""}" style="--sw:${hex}" data-scol="${i}:${cid}" title="${label}" aria-label="${label}" aria-checked="${s.color === cid}"></button>`).join("")}
+        </div>
         <button type="button" class="square" data-sdel="${i}">${I("trash")}</button>
       </div>`;
     const fieldRow = (entity, f, i) =>
@@ -1882,7 +1892,6 @@ function openBusinessSetup() {
         const s = stages[Number(row.dataset.si)];
         s.name = row.querySelector('[data-sf="name"]').value;
         s.kind = row.querySelector('[data-sf="kind"]').value;
-        s.color = row.querySelector('[data-sf="color"]').value;
       });
       form.querySelectorAll("[data-fi]").forEach((row) => {
         const f = fields[row.dataset.ent][Number(row.dataset.fi)];
@@ -1941,6 +1950,14 @@ function openBusinessSetup() {
       });
       paint();
     };
+    modal.querySelectorAll("[data-scol]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [idx, cid] = btn.dataset.scol.split(":");
+        stages[Number(idx)].color = cid;
+        paint();
+      };
+    });
     modal.querySelectorAll("[data-sdel]").forEach((btn) => {
       btn.onclick = () => {
         syncDraft();
