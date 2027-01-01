@@ -2300,3 +2300,35 @@ dialog:has(.setup-form) {
   gap: 8px;
   margin-bottom: 12px;
 }
+
+/* Bespoke duotone icon polish inside CRM */
+.ico {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+aside button .ico {
+  width: 19px;
+  height: 19px;
+  opacity: 0.72;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+aside button:hover .ico {
+  opacity: 1;
+}
+aside button.active .ico {
+  opacity: 1;
+  transform: scale(1.04);
+}
+.kpi b .ico {
+  width: 18px;
+  height: 18px;
+}
+.node .box .ico {
+  width: 20px;
+  height: 20px;
+}
+.empty .ico {
+  width: 30px;
+  height: 30px;
+}

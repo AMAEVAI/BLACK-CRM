@@ -68,7 +68,9 @@ const money = (cents, cur = db?.workspace?.currency || "USD") =>
 const usd = (cents, cur) => money(cents, cur);
 
 const I = (name, size = 16) =>
-  `<i data-lucide="${name}" width="${size}" height="${size}"></i>`;
+  window.ICONS?.[name]
+    ? `<svg class="ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">${window.ICONS[name]}</svg>`
+    : `<i data-lucide="${name}" width="${size}" height="${size}"></i>`;
 const B = (text, action, icon = "", cls = "", title = "") =>
   `<button type="button" class="${cls}" data-a="${action}" ${title ? 'title="' + esc(title) + '" aria-label="' + esc(title) + '"' : ""}>${icon ? I(icon) : ""}${text}</button>`;
 const link = (a, title = "Details") => B("", a, "arrow-up-right", "square", title);
