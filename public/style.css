@@ -403,23 +403,25 @@ td .pill:before {
   margin-top: 8px;
 }
 .detail {
-  padding: 18px;
+  padding: 16px;
   border-radius: 16px;
-  background: linear-gradient(#eff0f2, white);
+  background: linear-gradient(#f4f5f8, #ffffff);
+  border: 1px solid #eceef2;
   color: #626367;
   font-size: 12px;
-  width: 20%;
-  min-width: 148px;
+  flex: 0 0 auto;
+  min-width: 160px;
+  max-width: 210px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: stretch;
+  gap: 10px;
 }
 .detail strong {
   color: #16171a;
 }
 .detail small {
-  margin-top: auto;
+  margin-top: 0;
 }
 .detail .pill {
   background: #e7e8eb;
@@ -500,7 +502,11 @@ td .pill:before {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
+  min-width: 148px;
+  max-width: 190px;
+  overflow: hidden;
+  padding: 14px;
 }
 .detail-top small {
   color: #74777e;
@@ -508,12 +514,16 @@ td .pill:before {
 }
 .detail-top strong {
   margin: 4px 0;
+  font-size: clamp(18px, 1.45vw, 24px);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .detail-stats {
   display: grid;
   gap: 8px;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid #e6e8ee;
 }
 .detail-stats small {
@@ -522,9 +532,11 @@ td .pill:before {
   margin: 0;
 }
 .detail-stats b {
-  font-size: 13px;
+  display: block;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: #141518;
+  white-space: nowrap;
 }
 .plot .axis {
   padding-left: 62px;

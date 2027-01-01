@@ -765,15 +765,17 @@
       return msg;
     },
     money(cents, currency = "USD") {
-      try {
-        return new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US", {
-          style: "currency",
-          currency,
-          maximumFractionDigits: cents % 100 === 0 ? 0 : 2,
-        }).format(cents / 100);
-      } catch {
-        return currency + " " + (cents / 100).toFixed(2);
-      }
+      const syms = { USD: "$", EUR: "€", GBP: "£", RUB: "₽", KZT: "₸", AED: "AED " };
+      const amt = Math.abs(cents / 100);
+      const formatted = amt.toLocaleString(locale === "ru" ? "ru-RU" : "en-US", {
+        minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+        maximumFractionDigits: cents % 100 === 0 ? 0 : 2,
+      });
+      const sign = cents < 0 ? "-" : "";
+      const sym = syms[currency] || currency + " ";
+      if (["RUB", "KZT"].includes(currency) && locale === "ru")
+        return `${sign}${formatted} ${sym}`;
+      return `${sign}${sym}${formatted}`;
     },
   };
   document.documentElement.lang = locale;
