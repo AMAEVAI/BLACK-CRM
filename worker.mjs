@@ -1249,8 +1249,16 @@ async function api(req, env) {
         }),
       });
       const tok = await tokRes.json();
-      const claims = decodeJwtPayload(tok.id_token || form.get("id_token") || "");
-      if (!tok.access_token && !claims?.sub) throw new Error("apple_token");
+      if (!tokRes.ok || !tok.id_token) throw new Error("apple_token");
+      const claims = decodeJwtPayload(tok.id_token);
+      if (
+        !claims?.sub ||
+        claims.iss !== "https://appleid.apple.com" ||
+        claims.aud !== env.APPLE_CLIENT_ID ||
+        Number(claims.exp) <= now()
+      ) {
+        throw new Error("apple_claims");
+      }
       let userName = "Пользователь Apple";
       try {
         const uRaw = form.get("user");
@@ -1346,7 +1354,7 @@ async function api(req, env) {
     }
     if (provider === "apple") {
       const authUrl = new URL("https://appleid.apple.com/auth/authorize");
-      authUrl.searchParams.set("response_type", "code id_token");
+      authUrl.searchParams.set("response_type", "code");
       authUrl.searchParams.set("response_mode", "form_post");
       authUrl.searchParams.set("client_id", env.APPLE_CLIENT_ID);
       authUrl.searchParams.set("redirect_uri", callback);
@@ -1436,7 +1444,7 @@ async function api(req, env) {
           headers: { Authorization: "Bearer " + tok.access_token },
         });
         const prof = await profRes.json();
-        if (!prof.email) throw new Error("email");
+        if (!prof.email || prof.email_verified === false) throw new Error("email");
         extEmail = String(prof.email).toLowerCase();
         extName = String(prof.name || prof.given_name || "Пользователь Google").slice(0, 60);
       } else {

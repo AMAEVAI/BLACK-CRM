@@ -884,6 +884,18 @@ test("Russian auth: +7 phone signup/login, 152-FZ consent, OTP & OAuth provider 
   assert.equal(aCfg.status, 302);
   assert.match(aCfg.headers.get("location"), /^https:\/\/appleid\.apple\.com\/auth\/authorize/);
   assert.match(aCfg.headers.get("set-cookie"), /SameSite=None/);
+
+  // Apple callback rejects mismatched state (CSRF)
+  const aBad = await worker.fetch(
+    new Request(origin + "/api/auth/oauth/apple/callback", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: "c", state: "wrong" }),
+    }),
+    env,
+  );
+  assert.equal(aBad.status, 302);
+  assert.match(aBad.headers.get("location"), /auth_error=oauth_state/);
 });
 
 test("Telegram Tribute webhook: HMAC verification, idempotency & plan activation/cancel", async (t) => {

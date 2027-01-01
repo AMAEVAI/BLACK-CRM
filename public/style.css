@@ -4392,12 +4392,22 @@ textarea {
   }
   .lp-chrome {
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 10px;
+    gap: 8px;
+    padding: 10px 12px;
   }
   .lp-addr {
-    flex: 1 1 100%;
-    order: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    order: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lp-win-cta {
+    width: 100%;
+    order: 3;
+    justify-content: center;
+    white-space: nowrap;
   }
   .lp-win-metrics {
     grid-template-columns: 1fr 1fr !important;
