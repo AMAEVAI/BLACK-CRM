@@ -824,18 +824,14 @@
     "Provide a phone number or email": "Укажите телефон или email",
   };
 
-  const initial =
-    localStorage.getItem("lang") ||
-    (navigator.language?.toLowerCase().startsWith("ru") ? "ru" : "en");
-
-  let locale = initial === "ru" ? "ru" : "en";
+  let locale = "ru";
 
   window.I18N = {
-    get: () => locale,
-    set(next) {
-      locale = next === "ru" ? "ru" : "en";
-      localStorage.setItem("lang", locale);
-      document.documentElement.lang = locale;
+    get: () => "ru",
+    set() {
+      locale = "ru";
+      localStorage.setItem("lang", "ru");
+      document.documentElement.lang = "ru";
     },
     t(key, vars = {}) {
       let s = dict[locale]?.[key] ?? dict.en[key] ?? key;

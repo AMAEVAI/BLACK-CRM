@@ -150,8 +150,7 @@ const list = (items, selected, action) =>
 const field = (label, key, v = "", type = "text", extra = "") =>
   `<label>${label}<input required name="${key}" type="${type}" value="${esc(v)}" ${extra}></label>`;
 const refresh = () => lucide.createIcons({ attrs: { "stroke-width": 1.65 } });
-const langSwitch = () =>
-  `<span class="lang-toggle">${B("EN", "lang:en", "", I18N.get() === "en" ? "active" : "")}${B("RU", "lang:ru", "", I18N.get() === "ru" ? "active" : "")}</span>`;
+const langSwitch = () => "";
 
 let timer;
 function toast(text) {
@@ -550,9 +549,7 @@ async function guard(fn) {
 async function load(demo = db?.demo || false) {
   let x = await request("state", undefined, demo);
   if (!x) return;
-  if (x.me.locale && x.me.locale !== I18N.get() && !demo) {
-    I18N.set(x.me.locale);
-  }
+  I18N.set("ru");
   db = x;
   db.name = x.me.name;
   owner = x.me.role === "Owner";
@@ -2917,20 +2914,8 @@ async function action(key) {
       return popup(
         t("my_profile"),
         field(t("display_name"), "name", db.name, "text", 'maxlength="60"') +
-          select(
-            t("language"),
-            "locale",
-            [
-              ["en", "English"],
-              ["ru", "Русский"],
-            ],
-            I18N.get(),
-          ) +
           B(esc(t("sign_out")), "logout", "log-out"),
-        (d) => {
-          I18N.set(d.locale);
-          return commit("profile", d);
-        },
+        (d) => commit("profile", { name: d.name, locale: "ru" }),
       );
     case "help":
       return popup(
