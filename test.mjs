@@ -787,7 +787,17 @@ test("Russian auth: +7 phone signup/login, 152-FZ consent, OTP & OAuth provider 
 
   // Providers report false without secrets
   const prov = await client("auth/providers");
-  assert.deepEqual(prov, { sms: false, telegram: false, yandex: false, vk: false });
+  assert.deepEqual(prov, {
+    sms: false,
+    telegram: false,
+    yandex: false,
+    vk: false,
+    google: false,
+    apple: false,
+    tribute: false,
+    tributeProUrl: "",
+    tributeTeamUrl: "",
+  });
 
   // Signup blocked without 152-FZ consent
   await client(
@@ -850,4 +860,113 @@ test("Russian auth: +7 phone signup/login, 152-FZ consent, OTP & OAuth provider 
   assert.equal(rCfg.status, 302);
   assert.match(rCfg.headers.get("location"), /^https:\/\/oauth\.yandex\.ru\/authorize/);
   assert.match(rCfg.headers.get("set-cookie"), /oauth_state=/);
+
+  // Google & Apple OAuth redirects
+  const gUn = await worker.fetch(new Request(origin + "/api/auth/oauth/google"), env);
+  assert.equal(gUn.status, 302);
+  assert.match(gUn.headers.get("location"), /auth_error=google_unconfigured/);
+
+  const gCfg = await worker.fetch(new Request(origin + "/api/auth/oauth/google"), {
+    ...env,
+    GOOGLE_CLIENT_ID: "g-id",
+    GOOGLE_CLIENT_SECRET: "g-sec",
+  });
+  assert.equal(gCfg.status, 302);
+  assert.match(gCfg.headers.get("location"), /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+
+  const aCfg = await worker.fetch(new Request(origin + "/api/auth/oauth/apple"), {
+    ...env,
+    APPLE_CLIENT_ID: "com.blackcrm.web",
+    APPLE_TEAM_ID: "TEAM123",
+    APPLE_KEY_ID: "KEY123",
+    APPLE_PRIVATE_KEY: "dummy-pem",
+  });
+  assert.equal(aCfg.status, 302);
+  assert.match(aCfg.headers.get("location"), /^https:\/\/appleid\.apple\.com\/auth\/authorize/);
+  assert.match(aCfg.headers.get("set-cookie"), /SameSite=None/);
+});
+
+test("Telegram Tribute webhook: HMAC verification, idempotency & plan activation/cancel", async (t) => {
+  const { signup, env } = await setup(t, { TRIBUTE_API_KEY: "trbt-secret-123" });
+  const { api } = await signup({
+    email: "eu@company.eu",
+    workspaceName: "Euro Shop",
+    currency: "EUR",
+    locale: "ru",
+  });
+
+  const sign = async (body, secret) => {
+    const k = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(body));
+    return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  };
+
+  const raw = JSON.stringify({
+    name: "new_subscription",
+    event_id: 9001,
+    payload: { email: "eu@company.eu", subscription_name: "BLACK CRM Pro" },
+  });
+
+  // Invalid signature rejected
+  const badRes = await worker.fetch(
+    new Request(origin + "/api/webhooks/tribute", {
+      method: "POST",
+      headers: { "content-type": "application/json", "trbt-signature": "deadbeef" },
+      body: raw,
+    }),
+    env,
+  );
+  assert.equal(badRes.status, 401);
+
+  // Valid signature activates Pro
+  const okSig = await sign(raw, "trbt-secret-123");
+  const okRes = await worker.fetch(
+    new Request(origin + "/api/webhooks/tribute", {
+      method: "POST",
+      headers: { "content-type": "application/json", "trbt-signature": okSig },
+      body: raw,
+    }),
+    env,
+  );
+  assert.equal(okRes.status, 200);
+  const okJson = await okRes.json();
+  assert.equal(okJson.matched, true);
+  let st = await api("state");
+  assert.equal(st.workspace.plan, "pro");
+  assert.equal(st.workspace.sub_status, "active");
+
+  // Duplicate event_id ignored idempotently
+  const dupRes = await worker.fetch(
+    new Request(origin + "/api/webhooks/tribute", {
+      method: "POST",
+      headers: { "content-type": "application/json", "trbt-signature": okSig },
+      body: raw,
+    }),
+    env,
+  );
+  assert.equal((await dupRes.json()).duplicate, true);
+
+  // Cancel event updates sub_status
+  const cancelRaw = JSON.stringify({
+    name: "cancelled_subscription",
+    event_id: 9002,
+    payload: { email: "eu@company.eu", subscription_name: "BLACK CRM Pro" },
+  });
+  const cancelRes = await worker.fetch(
+    new Request(origin + "/api/webhooks/tribute", {
+      method: "POST",
+      headers: { "content-type": "application/json", "trbt-signature": await sign(cancelRaw, "trbt-secret-123") },
+      body: cancelRaw,
+    }),
+    env,
+  );
+  assert.equal(cancelRes.status, 200);
+  st = await api("state");
+  assert.equal(st.workspace.sub_status, "canceled");
 });

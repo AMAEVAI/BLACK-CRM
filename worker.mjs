@@ -110,12 +110,159 @@ function authIdStr(v) {
   return emailStr(v);
 }
 
+const safeTributeUrl = (u) => {
+  const s = String(u || "").trim();
+  return /^https:\/\/(t\.me|web\.tribute\.tg|app\.tribute\.tg)\//.test(s) ? s : "";
+};
+
 const authProviders = (env) => ({
   sms: Boolean(env.SMSRU_API_KEY),
   telegram: Boolean(env.TELEGRAM_GATEWAY_TOKEN),
   yandex: Boolean(env.YANDEX_CLIENT_ID && env.YANDEX_CLIENT_SECRET),
   vk: Boolean(env.VK_CLIENT_ID && env.VK_CLIENT_SECRET),
+  google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  apple: Boolean(
+    env.APPLE_CLIENT_ID &&
+      env.APPLE_TEAM_ID &&
+      env.APPLE_KEY_ID &&
+      env.APPLE_PRIVATE_KEY,
+  ),
+  tribute: Boolean(env.TRIBUTE_API_KEY),
+  tributeProUrl: safeTributeUrl(env.TRIBUTE_PRO_URL),
+  tributeTeamUrl: safeTributeUrl(env.TRIBUTE_TEAM_URL),
 });
+
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length)
+    return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message),
+  );
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function pemToArrayBuffer(pem) {
+  const clean = String(pem)
+    .replace(/\\n/g, "\n")
+    .replace(/-----BEGIN [A-Z ]+-----|-----END [A-Z ]+|\s+/g, "");
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function appleClientSecret(env) {
+  const header = b64url(
+    new TextEncoder().encode(JSON.stringify({ alg: "ES256", kid: env.APPLE_KEY_ID })),
+  );
+  const iat = now();
+  const payload = b64url(
+    new TextEncoder().encode(
+      JSON.stringify({
+        iss: env.APPLE_TEAM_ID,
+        iat,
+        exp: iat + 300,
+        aud: "https://appleid.apple.com",
+        sub: env.APPLE_CLIENT_ID,
+      }),
+    ),
+  );
+  const data = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(env.APPLE_PRIVATE_KEY),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    new TextEncoder().encode(data),
+  );
+  return `${data}.${b64url(new Uint8Array(sig))}`;
+}
+
+function decodeJwtPayload(jwt) {
+  const parts = String(jwt || "").split(".");
+  if (parts.length !== 3) return null;
+  const b64 = parts[1].replaceAll("-", "+").replaceAll("_", "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  try {
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
+}
+
+async function oauthFinish(db, cookieHeader, clearCookies, extEmail, extName) {
+  const user = await db.get("SELECT id FROM users WHERE email=?", extEmail);
+  const token = randomToken();
+  if (!user) {
+    const userId = uid();
+    const wsId = uid();
+    const passwordHash = await hashPassword(randomToken() + randomToken());
+    await db.batch([
+      db.stmt(
+        "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
+        userId,
+        extEmail,
+        extName,
+        passwordHash,
+        "ru",
+      ),
+      ...createWorkspaceStmts(db, {
+        wsId,
+        userId,
+        name: "Мой бизнес",
+        templateId: "blank",
+        currency: "RUB",
+        locale: "ru",
+      }),
+      db.stmt(
+        "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+        await sha256(token),
+        userId,
+        wsId,
+        now() + 43200,
+      ),
+    ]);
+  } else {
+    const membership = await db.get(
+      "SELECT workspace_id FROM memberships WHERE user_id=? ORDER BY created,rowid LIMIT 1",
+      user.id,
+    );
+    if (!membership) return redirectRes("/?auth_error=no_workspace", clearCookies);
+    await db.run(
+      "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+      await sha256(token),
+      user.id,
+      membership.workspace_id,
+      now() + 43200,
+    );
+  }
+  return redirectRes("/", [
+    ...clearCookies,
+    cookieHeader(token, 43200)["Set-Cookie"],
+  ]);
+}
 
 function randomOtp() {
   const buf = new Uint32Array(1);
@@ -984,6 +1131,144 @@ async function api(req, env) {
     403,
   );
   let d = {};
+  const cookieHeader = (token, age) => ({
+    "Set-Cookie":
+      cookie +
+      "=" +
+      token +
+      "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+      age +
+      (secure ? "; Secure" : ""),
+  });
+
+  // Telegram Tribute server-to-server webhook (HMAC-SHA256 verified over raw body)
+  if (!demo && path === "webhooks/tribute" && req.method === "POST") {
+    check(env.TRIBUTE_API_KEY, "TRIBUTE_API_KEY is not configured", 501);
+    const rawBody = await req.text();
+    check(rawBody.length <= 250000, "Payload too large", 413);
+    const receivedSig = (req.headers.get("trbt-signature") || "").toLowerCase();
+    const expectedSig = await hmacSha256Hex(env.TRIBUTE_API_KEY, rawBody);
+    check(
+      receivedSig && timingSafeHexEqual(receivedSig, expectedSig),
+      "Invalid Tribute signature",
+      401,
+    );
+    let evt;
+    try {
+      evt = JSON.parse(rawBody);
+    } catch {
+      check(false, "Invalid JSON", 400);
+    }
+    const eventId = String(evt?.event_id || evt?.created_at || "");
+    if (eventId) {
+      const seen = await db.get(
+        "SELECT id FROM webhook_events WHERE id=?",
+        "tribute:" + eventId,
+      );
+      if (seen) return json({ ok: true, duplicate: true });
+      await db.run(
+        "INSERT INTO webhook_events(id,provider) VALUES(?,?)",
+        "tribute:" + eventId,
+        "tribute",
+      );
+    }
+    const name = String(evt?.name || "");
+    const payload = evt?.payload || {};
+    const email = String(payload.email || "").trim().toLowerCase();
+    const tgId = payload.telegram_user_id ? String(payload.telegram_user_id) : "";
+    const lookupKeys = [
+      ...(email ? [email] : []),
+      ...(tgId ? [`tg:${tgId}@tg.local`] : []),
+    ];
+    let wsId = null;
+    for (const k of lookupKeys) {
+      const u = await db.get("SELECT id FROM users WHERE email=?", k);
+      if (u) {
+        const m = await db.get(
+          "SELECT workspace_id FROM memberships WHERE user_id=? AND role='Owner' ORDER BY created,rowid LIMIT 1",
+          u.id,
+        );
+        if (m) {
+          wsId = m.workspace_id;
+          break;
+        }
+      }
+    }
+    if (wsId) {
+      const itemLabel = String(
+        payload.subscription_name || payload.product_name || "",
+      );
+      const isTeam =
+        /team|команд/i.test(itemLabel) ||
+        (env.TRIBUTE_TEAM_ID &&
+          String(payload.subscription_id) === String(env.TRIBUTE_TEAM_ID));
+      if (
+        ["new_subscription", "renewed_subscription", "new_digital_product"].includes(
+          name,
+        )
+      ) {
+        await db.run(
+          "UPDATE workspaces SET plan=?,sub_status='active' WHERE id=?",
+          isTeam ? "team" : "pro",
+          wsId,
+        );
+      } else if (name === "cancelled_subscription") {
+        await db.run(
+          "UPDATE workspaces SET sub_status='canceled' WHERE id=?",
+          wsId,
+        );
+      }
+    }
+    return json({ ok: true, event: name, matched: Boolean(wsId) });
+  }
+
+  // Sign in with Apple cross-origin form_post callback (protected by oauth_state cookie)
+  if (!demo && path === "auth/oauth/apple/callback" && req.method === "POST") {
+    const clearCookies = [
+      `oauth_state=; Path=/api/auth/oauth/apple/callback; HttpOnly; SameSite=None; Max-Age=0${secure ? "; Secure" : ""}`,
+    ];
+    const formText = await req.text();
+    const form = new URLSearchParams(formText);
+    const code = form.get("code") || "";
+    const state = form.get("state") || "";
+    const expectedState = getCookie(req, "oauth_state");
+    if (!code || !state || state !== expectedState) {
+      return redirectRes("/?auth_error=oauth_state", clearCookies);
+    }
+    try {
+      const clientSecret = await appleClientSecret(env);
+      const tokRes = await fetch("https://appleid.apple.com/auth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: `${url.origin}/api/auth/oauth/apple/callback`,
+          client_id: env.APPLE_CLIENT_ID,
+          client_secret: clientSecret,
+        }),
+      });
+      const tok = await tokRes.json();
+      const claims = decodeJwtPayload(tok.id_token || form.get("id_token") || "");
+      if (!tok.access_token && !claims?.sub) throw new Error("apple_token");
+      let userName = "Пользователь Apple";
+      try {
+        const uRaw = form.get("user");
+        if (uRaw) {
+          const uObj = JSON.parse(uRaw);
+          const fn = `${uObj?.name?.firstName || ""} ${uObj?.name?.lastName || ""}`.trim();
+          if (fn) userName = fn.slice(0, 60);
+        }
+      } catch {}
+      const extEmail = String(
+        claims?.email || `apple:${claims?.sub}@apple.local`,
+      ).toLowerCase();
+      return await oauthFinish(db, cookieHeader, clearCookies, extEmail, userName);
+    } catch {
+      return redirectRes("/?auth_error=oauth_failed", clearCookies);
+    }
+  }
+
   if (req.method !== "GET") {
     check(
       req.method === "POST" &&
@@ -1010,6 +1295,9 @@ async function api(req, env) {
         "auth/oauth/yandex/callback",
         "auth/oauth/vk",
         "auth/oauth/vk/callback",
+        "auth/oauth/google",
+        "auth/oauth/google/callback",
+        "auth/oauth/apple",
       ].includes(path),
       "Method not allowed",
       405,
@@ -1018,34 +1306,51 @@ async function api(req, env) {
 
   const rawToken = getCookie(req, cookie);
   const sessionHash = rawToken ? await sha256(rawToken) : "";
-  const cookieHeader = (token, age) => ({
-    "Set-Cookie":
-      cookie +
-      "=" +
-      token +
-      "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
-      age +
-      (secure ? "; Secure" : ""),
-  });
 
   if (!demo && path === "auth/providers") {
     return json(authProviders(env));
   }
 
-  if (!demo && (path === "auth/oauth/yandex" || path === "auth/oauth/vk")) {
-    const provider = path.endsWith("yandex") ? "yandex" : "vk";
+  if (
+    !demo &&
+    ["auth/oauth/yandex", "auth/oauth/vk", "auth/oauth/google", "auth/oauth/apple"].includes(
+      path,
+    )
+  ) {
+    const provider = path.split("/").pop();
     const providers = authProviders(env);
     if (!providers[provider]) {
       return redirectRes("/?auth_error=" + provider + "_unconfigured");
     }
     const stToken = randomToken();
-    const stateCookie = `oauth_state=${stToken}; Path=/api/auth/oauth/${provider}/callback; HttpOnly; SameSite=Lax; Max-Age=600${secure ? "; Secure" : ""}`;
+    const sameSite = provider === "apple" ? "None" : "Lax";
+    const stateCookie = `oauth_state=${stToken}; Path=/api/auth/oauth/${provider}/callback; HttpOnly; SameSite=${sameSite}; Max-Age=600${secure ? "; Secure" : ""}`;
     const callback = `${url.origin}/api/auth/oauth/${provider}/callback`;
     if (provider === "yandex") {
       const authUrl = new URL("https://oauth.yandex.ru/authorize");
       authUrl.searchParams.set("response_type", "code");
       authUrl.searchParams.set("client_id", env.YANDEX_CLIENT_ID);
       authUrl.searchParams.set("redirect_uri", callback);
+      authUrl.searchParams.set("state", stToken);
+      return redirectRes(authUrl.toString(), [stateCookie]);
+    }
+    if (provider === "google") {
+      const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      authUrl.searchParams.set("response_type", "code");
+      authUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
+      authUrl.searchParams.set("redirect_uri", callback);
+      authUrl.searchParams.set("scope", "openid email profile");
+      authUrl.searchParams.set("state", stToken);
+      authUrl.searchParams.set("prompt", "select_account");
+      return redirectRes(authUrl.toString(), [stateCookie]);
+    }
+    if (provider === "apple") {
+      const authUrl = new URL("https://appleid.apple.com/auth/authorize");
+      authUrl.searchParams.set("response_type", "code id_token");
+      authUrl.searchParams.set("response_mode", "form_post");
+      authUrl.searchParams.set("client_id", env.APPLE_CLIENT_ID);
+      authUrl.searchParams.set("redirect_uri", callback);
+      authUrl.searchParams.set("scope", "name email");
       authUrl.searchParams.set("state", stToken);
       return redirectRes(authUrl.toString(), [stateCookie]);
     }
@@ -1065,9 +1370,17 @@ async function api(req, env) {
 
   if (
     !demo &&
-    (path === "auth/oauth/yandex/callback" || path === "auth/oauth/vk/callback")
+    [
+      "auth/oauth/yandex/callback",
+      "auth/oauth/vk/callback",
+      "auth/oauth/google/callback",
+    ].includes(path)
   ) {
-    const provider = path.includes("/yandex/") ? "yandex" : "vk";
+    const provider = path.includes("/yandex/")
+      ? "yandex"
+      : path.includes("/google/")
+        ? "google"
+        : "vk";
     const clearCookies = [
       `oauth_state=; Path=/api/auth/oauth/${provider}/callback; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`,
       ...(provider === "vk"
@@ -1105,6 +1418,27 @@ async function api(req, env) {
         const prof = await profRes.json();
         extEmail = (prof.default_email || `yandex:${prof.id}@yandex.local`).toLowerCase();
         extName = String(prof.display_name || prof.real_name || prof.login || "Пользователь").slice(0, 60);
+      } else if (provider === "google") {
+        const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            client_id: env.GOOGLE_CLIENT_ID,
+            client_secret: env.GOOGLE_CLIENT_SECRET,
+            redirect_uri: callback,
+          }),
+        });
+        const tok = await tokRes.json();
+        if (!tok.access_token) throw new Error("token");
+        const profRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+          headers: { Authorization: "Bearer " + tok.access_token },
+        });
+        const prof = await profRes.json();
+        if (!prof.email) throw new Error("email");
+        extEmail = String(prof.email).toLowerCase();
+        extName = String(prof.name || prof.given_name || "Пользователь Google").slice(0, 60);
       } else {
         const deviceId = url.searchParams.get("device_id") || "";
         const verifier = getCookie(req, "oauth_pkce");
@@ -1139,56 +1473,7 @@ async function api(req, env) {
     } catch {
       return redirectRes("/?auth_error=oauth_failed", clearCookies);
     }
-    let user = await db.get("SELECT id FROM users WHERE email=?", extEmail);
-    let wsId = "";
-    const token = randomToken();
-    if (!user) {
-      const userId = uid();
-      wsId = uid();
-      const passwordHash = await hashPassword(randomToken() + randomToken());
-      await db.batch([
-        db.stmt(
-          "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
-          userId,
-          extEmail,
-          extName,
-          passwordHash,
-          "ru",
-        ),
-        ...createWorkspaceStmts(db, {
-          wsId,
-          userId,
-          name: "Мой бизнес",
-          templateId: "blank",
-          currency: "RUB",
-          locale: "ru",
-        }),
-        db.stmt(
-          "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
-          await sha256(token),
-          userId,
-          wsId,
-          now() + 43200,
-        ),
-      ]);
-    } else {
-      const membership = await db.get(
-        "SELECT workspace_id FROM memberships WHERE user_id=? ORDER BY created,rowid LIMIT 1",
-        user.id,
-      );
-      if (!membership) return redirectRes("/?auth_error=no_workspace", clearCookies);
-      await db.run(
-        "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
-        await sha256(token),
-        user.id,
-        membership.workspace_id,
-        now() + 43200,
-      );
-    }
-    return redirectRes("/", [
-      ...clearCookies,
-      cookieHeader(token, 43200)["Set-Cookie"],
-    ]);
+    return await oauthFinish(db, cookieHeader, clearCookies, extEmail, extName);
   }
 
   if (!demo && path === "invite/info") {

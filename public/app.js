@@ -527,7 +527,17 @@ function landing() {
   refresh();
 }
 
-let authProvidersState = { sms: false, telegram: false, yandex: false, vk: false };
+let authProvidersState = {
+  sms: false,
+  telegram: false,
+  yandex: false,
+  vk: false,
+  google: false,
+  apple: false,
+  tribute: false,
+  tributeProUrl: "",
+  tributeTeamUrl: "",
+};
 let otpState = { phone: "", channel: "sms", sent: false };
 
 function formatLoginId(v) {
@@ -581,10 +591,12 @@ function login(message = "") {
     ? ""
     : `<div class="auth-sep"><span>или войдите через</span></div>
        <div class="auth-oauth">
+         <button type="button" class="oauth-btn oauth-google" data-a="oauth:google"><span class="oa-badge"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5a4.7 4.7 0 0 1-2 3.1v2.6h3.2c1.9-1.8 3.1-4.4 3.1-7.5z"/><path fill="#34A853" d="M12 22c2.8 0 5.1-.9 6.8-2.4l-3.2-2.6c-.9.6-2.1 1-3.6 1-2.8 0-5.1-1.9-6-4.4H2.7v2.7A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6 13.6a6 6 0 0 1 0-3.2V7.7H2.7a10 10 0 0 0 0 8.6L6 13.6z"/><path fill="#EA4335" d="M12 6c1.5 0 2.9.5 4 1.5l3-3A10 10 0 0 0 2.7 7.7L6 10.4C6.9 7.9 9.2 6 12 6z"/></svg></span>Google${authProvidersState.google ? "" : " <em>скоро</em>"}</button>
+         <button type="button" class="oauth-btn oauth-apple" data-a="oauth:apple"><span class="oa-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M16.4 12.7c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7.9 1.5 2 2.5 2 1 0 1.4-.6 2.6-.6 1.2 0 1.5.6 2.6.6 1.1 0 1.8-1 2.4-1.9.8-1.1 1.1-2.2 1.1-2.3 0 0-2.1-.8-2.1-3zM14.4 6.6c.6-.7 1-1.7.9-2.6-.8 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.5.9.1 1.9-.5 2.5-1.2z"/></svg></span>Apple${authProvidersState.apple ? "" : " <em>скоро</em>"}</button>
          <button type="button" class="oauth-btn oauth-ya" data-a="oauth:yandex"><span class="oa-badge">Я</span>Яндекс ID${authProvidersState.yandex ? "" : " <em>скоро</em>"}</button>
          <button type="button" class="oauth-btn oauth-vk" data-a="oauth:vk"><span class="oa-badge">VK</span>VK ID${authProvidersState.vk ? "" : " <em>скоро</em>"}</button>
        </div>`;
-  const consentHtml = `<label class="auth-consent"><input type="checkbox" name="consent" required><span>Я даю согласие на обработку персональных данных (152-ФЗ) и принимаю <button type="button" class="link-btn" data-a="legal:privacy">Политику конфиденциальности</button> и <button type="button" class="link-btn" data-a="legal:terms">Оферту</button>.</span></label>`;
+  const consentHtml = `<label class="auth-consent"><input type="checkbox" name="consent" required><span>Я даю согласие на обработку персональных данных (152-ФЗ / GDPR) и принимаю <button type="button" class="link-btn" data-a="legal:privacy">Политику конфиденциальности</button> и <button type="button" class="link-btn" data-a="legal:terms">Оферту</button>.</span></label>`;
   const pwField = (label, name, ac) =>
     `<label>${esc(label)}<span class="pw-wrap"><input name="${name}" type="password" autocomplete="${ac}" ${ac === "new-password" ? 'minlength="8" maxlength="128"' : ""} required><button type="button" class="pw-eye" data-a="togglepw" aria-label="Показать пароль">${I("eye", 16)}</button></span></label>`;
   const formHtml = isSignup
@@ -1876,6 +1888,19 @@ function settings() {
    ${B("Открыть конструктор", "openbuilder", "layout-grid", "dark")}`,
    "",
    `${activeMods.length} из ${CRM_MODULES.length} разделов включено`,
+   "summary",
+ ) : ""}
+ ${owner ? card(
+   "Тариф и оплата (Telegram Tribute)",
+   `<p>Оплата подписки для клиентов из России (карты РФ / СБП) и Европы (Visa / Mastercard, EUR / USD) через <b>Telegram Tribute</b>.</p>
+   <div class="tools">${pill("Тариф: " + db.workspace.plan, db.workspace.plan === "trial" ? "purple" : "green")}${pill(db.workspace.sub_status === "active" ? "Активна" : db.workspace.sub_status === "canceled" ? "Отменена" : "Пробный", db.workspace.sub_status === "active" ? "green" : db.workspace.sub_status === "canceled" ? "red" : "orange")}</div>
+   <div class="tools" style="margin-top:10px">
+     ${authProvidersState.tributeProUrl ? `<a class="btn-link dark" href="${esc(authProvidersState.tributeProUrl)}" target="_blank" rel="noreferrer">Оплатить Pro (РФ / Европа)</a>` : B("Оплатить Pro (РФ / Европа)", "tributeinfo:pro", "credit-card", "dark")}
+     ${authProvidersState.tributeTeamUrl ? `<a class="btn-link" href="${esc(authProvidersState.tributeTeamUrl)}" target="_blank" rel="noreferrer">Оплатить Team</a>` : B("Оплатить Team", "tributeinfo:team", "credit-card")}
+   </div>
+   ${authProvidersState.tribute ? "" : `<small style="display:block;margin-top:8px">Webhook: <code>${esc(location.origin)}/api/webhooks/tribute</code> · добавьте секреты <b>TRIBUTE_API_KEY</b>, <b>TRIBUTE_PRO_URL</b>, <b>TRIBUTE_TEAM_URL</b>.</small>`}`,
+   "",
+   "Подписка SaaS · РФ и Европа",
    "summary",
  ) : ""}
  ${card(
@@ -3238,12 +3263,35 @@ async function action(key) {
     openLegalDoc(s);
     return;
   }
+  if (a === "tributeinfo") {
+    return popup(
+      "Подключение оплаты Telegram Tribute",
+      `<div class="legal-txt">
+        <p><b>Telegram Tribute</b> принимает оплату и от клиентов из России (карты РФ, СБП), и из Европы (Visa / Mastercard в EUR и USD).</p>
+        <p>1. Создайте подписки <b>Pro</b> и <b>Team</b> в <b>@tribute</b> (Telegram).</p>
+        <p>2. Скопируйте API-ключ и ссылки на оплату, затем добавьте в секреты Cloudflare Worker:</p>
+        <code>TRIBUTE_API_KEY<br>TRIBUTE_PRO_URL<br>TRIBUTE_TEAM_URL</code>
+        <p>3. Укажите Webhook URL в настройках Tribute:</p>
+        <code>${esc(location.origin)}/api/webhooks/tribute</code>
+        <p>После оплаты тариф workspace обновится автоматически по подписанному webhook (<code>trbt-signature</code>).</p>
+      </div>`,
+    );
+  }
   if (a === "oauth") {
     if (!authProvidersState[s]) {
-      const msg =
-        s === "yandex"
-          ? "Яндекс ID ещё не подключён: добавьте секреты YANDEX_CLIENT_ID и YANDEX_CLIENT_SECRET в Cloudflare Worker."
-          : "VK ID ещё не подключён: добавьте секреты VK_CLIENT_ID и VK_CLIENT_SECRET в Cloudflare Worker.";
+      const secretsMap = {
+        yandex: "YANDEX_CLIENT_ID и YANDEX_CLIENT_SECRET",
+        vk: "VK_CLIENT_ID и VK_CLIENT_SECRET",
+        google: "GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET",
+        apple: "APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID и APPLE_PRIVATE_KEY",
+      };
+      const labelMap = {
+        yandex: "Яндекс ID",
+        vk: "VK ID",
+        google: "Google",
+        apple: "Apple",
+      };
+      const msg = `${labelMap[s] || s} ещё не подключён: добавьте секреты ${secretsMap[s] || ""} в Cloudflare Worker.`;
       const err = $("#error");
       if (err) err.textContent = msg;
       else toast(msg);
@@ -4391,6 +4439,8 @@ async function boot() {
     const map = {
       yandex_unconfigured: "Яндекс ID ещё не настроен (добавьте YANDEX_CLIENT_ID и YANDEX_CLIENT_SECRET).",
       vk_unconfigured: "VK ID ещё не настроен (добавьте VK_CLIENT_ID и VK_CLIENT_SECRET).",
+      google_unconfigured: "Google Sign-In ещё не настроен (добавьте GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET).",
+      apple_unconfigured: "Sign in with Apple ещё не настроен (добавьте APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY).",
       oauth_state: "Сессия входа истекла. Попробуйте снова.",
       oauth_failed: "Не удалось завершить вход через внешний сервис.",
       no_workspace: "Для этого аккаунта нет активного пространства.",
