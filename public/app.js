@@ -1,3 +1,21 @@
+let uiMode = localStorage.getItem("ui_mode") || "clean";
+let uiTheme = localStorage.getItem("ui_theme") || "light";
+let uiBlur = Number(localStorage.getItem("ui_blur") || 24);
+if (!["clean", "subtle", "liquid"].includes(uiMode)) uiMode = "clean";
+if (!["light", "dark"].includes(uiTheme)) uiTheme = "light";
+if (!Number.isFinite(uiBlur) || uiBlur < 8 || uiBlur > 40) uiBlur = 24;
+
+function applyAppearance() {
+  const root = document.documentElement;
+  root.dataset.ui = uiMode;
+  root.dataset.theme = uiTheme;
+  root.style.setProperty("--glass-blur", uiBlur + "px");
+  localStorage.setItem("ui_mode", uiMode);
+  localStorage.setItem("ui_theme", uiTheme);
+  localStorage.setItem("ui_blur", String(uiBlur));
+}
+applyAppearance();
+
 const $ = (q) => document.querySelector(q),
   app = $("#app"),
   modal = $("dialog"),
@@ -731,7 +749,7 @@ function render() {
       </button>
     </div>
   </aside>
-<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
+<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${B("", "appearance", "sliders-horizontal", "round", "Оформление")}${B("", "toggletheme", uiTheme === "dark" ? "sun" : "moon", "round", uiTheme === "dark" ? "Светлая тема" : "Тёмная тема")}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings, clientsPage, debtorsPage][page]()}</article></main>`;
   refresh();
@@ -1703,10 +1721,47 @@ function reports() {
  )}</div>`;
 }
 
+function appearanceControls() {
+  return `<div class="ap-grid">
+    <div class="ap-row">
+      <small>Стиль блоков</small>
+      <div class="seg">
+        ${[["clean", "Обычный"], ["subtle", "Лёгкое стекло"], ["liquid", "Apple Glass"]]
+          .map(([id, lbl]) => B(lbl, "uimode:" + id, "", uiMode === id ? "dark" : ""))
+          .join("")}
+      </div>
+    </div>
+    <div class="ap-row">
+      <small>Тема</small>
+      <div class="seg">
+        ${[["light", "Светлая"], ["dark", "Тёмная"]]
+          .map(([id, lbl]) => B(lbl, "uitheme:" + id, "", uiTheme === id ? "dark" : ""))
+          .join("")}
+      </div>
+    </div>
+    <div class="ap-row">
+      <small>Размытие стекла · <b id="blurVal">${uiBlur}px</b></small>
+      <input type="range" class="ap-range" min="8" max="40" step="1" value="${uiBlur}" ${uiMode === "clean" ? "disabled" : ""}>
+    </div>
+  </div>`;
+}
+
+function openAppearanceModal() {
+  popup("Оформление и стекло", appearanceControls());
+}
+
 function settings() {
+  const appearanceCard = card(
+    "Оформление",
+    appearanceControls(),
+    "",
+    "Эффект Apple Liquid Glass, тема и глубина размытия (сохраняется на этом устройстве)",
+    "summary",
+  );
   if (db.demo)
     return (
       '<div class="two">' +
+      appearanceCard +
       card(
         t("demo"),
         `<p>${esc(t("demo_banner"))}</p>` +
@@ -1720,6 +1775,7 @@ function settings() {
       "</div>"
     );
   return `<div class="two"><div class="stack">
+ ${appearanceCard}
  ${card(
    t("business_setup"),
    head(esc(db.workspace.name), pill(db.workspace.currency, "blue") + pill(t("plan_badge", { plan: db.workspace.plan }), "purple")) +
@@ -2817,6 +2873,36 @@ async function action(key) {
     return;
   }
 
+  if (a === "appearance") {
+    openAppearanceModal();
+    return;
+  }
+  if (a === "toggletheme") {
+    uiTheme = uiTheme === "dark" ? "light" : "dark";
+    applyAppearance();
+    if (db) render();
+    else login();
+    return;
+  }
+  if (a === "uimode") {
+    uiMode = s;
+    applyAppearance();
+    const keepOpen = modal.open && modal.querySelector(".ap-grid");
+    if (db) render();
+    else login();
+    if (keepOpen) openAppearanceModal();
+    return;
+  }
+  if (a === "uitheme") {
+    uiTheme = s;
+    applyAppearance();
+    const keepOpen = modal.open && modal.querySelector(".ap-grid");
+    if (db) render();
+    else login();
+    if (keepOpen) openAppearanceModal();
+    return;
+  }
+
   modal.close();
   switch (a) {
     case "space": {
@@ -3654,7 +3740,12 @@ app.onsubmit = (e) => {
 };
 
 document.oninput = (e) => {
-  if (e.target.matches(".payfind")) {
+  if (e.target.matches(".ap-range")) {
+    uiBlur = Number(e.target.value);
+    applyAppearance();
+    const lbl = document.querySelector("#blurVal");
+    if (lbl) lbl.textContent = uiBlur + "px";
+  } else if (e.target.matches(".payfind")) {
     payQuery = e.target.value;
     $("#paytable").outerHTML = payTable();
     refresh();

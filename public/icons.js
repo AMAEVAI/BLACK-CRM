@@ -167,4 +167,9 @@ window.ICONS = {
     '<path d="M19 12H5m0 0 5.2-5.2M5 12l5.2 5.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
   "arrow-up":
     '<path d="M12 19V5m0 0-5.2 5.2M12 5l5.2 5.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+  sun:
+    '<circle cx="12" cy="12" r="4.2" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.7"/>' +
+    '<path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+  moon:
+    '<path d="M19.2 14.6A7.6 7.6 0 0 1 9.4 4.8a7.8 7.8 0 1 0 9.8 9.8Z" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
 };
