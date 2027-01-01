@@ -592,6 +592,60 @@ async function guard(fn) {
   }
 }
 
+let builderAutoShown = "";
+const CRM_MODULES = [
+  ["briefing", "house", "Сводка", "Главный экран с цифрами и быстрыми действиями"],
+  ["clients", "users", "Клиенты", "Карточки клиентов, контакты, импорт и экспорт"],
+  ["deals", "sparkles", "Сделки и воронка", "Канбан-доска по этапам и задачи команды"],
+  ["payments", "chart-column", "Оплаты и выручка", "Журнал поступлений, график по дням и CSV"],
+  ["debtors", "triangle-alert", "Просрочки / Риски", "Контроль должников, обещаний оплаты и рисков"],
+  ["installments", "circle-dollar-sign", "Рассрочка", "Калькулятор, график платежей, договора и WhatsApp"],
+  ["reports", "folder-closed", "Отчёты", "Сводные отчёты и выгрузка данных"],
+  ["automations", "workflow", "Автоматизация", "Правила, сценарии и напоминания клиентам"],
+  ["agents", "bot", "Согласования", "Очередь проверок перед запуском правил"],
+  ["ask", "message-circle", "AI-помощник", "Ответы и аналитика по вашей базе"],
+];
+const PAGE_MOD = {
+  0: "briefing",
+  1: "deals",
+  2: "payments",
+  3: "ask",
+  4: "agents",
+  5: "automations",
+  6: "reports",
+  8: "clients",
+  9: "debtors",
+};
+const BUILDER_PRESETS = [
+  ["min", "Минимум", ["briefing", "clients", "deals"]],
+  ["sales", "Продажи и оплаты", ["briefing", "clients", "deals", "payments", "reports", "automations"]],
+  ["inst", "С рассрочкой", ["briefing", "clients", "deals", "payments", "debtors", "installments", "automations", "reports"]],
+  ["all", "Всё включено", CRM_MODULES.map((m) => m[0])],
+];
+const FIELD_CHIPS = [
+  ["account", "phone", "Телефон", "text"],
+  ["account", "city", "Город", "text"],
+  ["account", "messenger", "WhatsApp / Telegram", "text"],
+  ["account", "source", "Источник", "select", ["Instagram", "Telegram", "WhatsApp", "Сайт", "Рекомендация"]],
+  ["deal", "product", "Товар / услуга", "text"],
+  ["deal", "delivery", "Адрес доставки", "text"],
+  ["deal", "vehicle", "Авто / госномер", "text"],
+  ["deal", "months", "Срок (мес.)", "number"],
+  ["deal", "next_due", "Дата платежа", "date"],
+];
+const hasMod = (id) => {
+  const mods = db?.workspace?.cfg?.modules;
+  return !Array.isArray(mods) || mods.includes(id);
+};
+const firstEnabledPage = () => {
+  for (const p of [0, 8, 1, 2, 9, 6, 5, 4, 3]) {
+    if (hasMod(PAGE_MOD[p])) return p;
+  }
+  return 7;
+};
+
+modal.addEventListener("close", () => modal.classList.remove("builder-dlg"));
+
 async function load(demo = db?.demo || false) {
   let x = await request("state", undefined, demo);
   if (!x) return;
@@ -600,7 +654,21 @@ async function load(demo = db?.demo || false) {
   db.name = x.me.name;
   owner = x.me.role === "Owner";
   write = x.me.role !== "Viewer";
+  if (page !== 7 && PAGE_MOD[page] && !hasMod(PAGE_MOD[page])) {
+    page = firstEnabledPage();
+  }
   render();
+  if (
+    !db.demo &&
+    owner &&
+    db.workspace.template === "blank" &&
+    db.workspace.cfg?.builder_done === false &&
+    builderAutoShown !== db.workspace.id &&
+    !modal.open
+  ) {
+    builderAutoShown = db.workspace.id;
+    openBuilder(true);
+  }
 }
 
 async function commit(path, data = {}, after) {
@@ -627,6 +695,7 @@ async function commit(path, data = {}, after) {
 }
 
 function go(i) {
+  if (i !== 7 && PAGE_MOD[i] && !hasMod(PAGE_MOD[i])) i = firstEnabledPage();
   page = i;
   query = "";
   if (window.innerWidth <= 900) expanded = false;
@@ -658,21 +727,25 @@ function render() {
   };
 
   const mainGroup = [
-    navBtn(pageName(0), "go:0", icons[0], page === 0),
-    navBtn(tu("clients"), "go:8", "users", page === 8),
-    navBtn(pageName(1), "go:1", icons[1], page === 1),
-    navBtn(pageName(2), "go:2", icons[2], page === 2),
-    isInstallmentMode()
-      ? navBtn(pageName(9), "go:9", "calendar-clock", page === 9, inst.overdueRows.length, "red")
-      : navBtn(pageName(9), "go:9", "triangle-alert", page === 9, risk().length, "red"),
-    navBtn(pageName(6), "go:6", icons[6], page === 6),
-  ].join("");
+    hasMod("briefing") ? navBtn(pageName(0), "go:0", icons[0], page === 0) : "",
+    hasMod("clients") ? navBtn(tu("clients"), "go:8", "users", page === 8) : "",
+    hasMod("deals") ? navBtn(pageName(1), "go:1", icons[1], page === 1) : "",
+    hasMod("payments") ? navBtn(pageName(2), "go:2", icons[2], page === 2) : "",
+    hasMod("debtors")
+      ? isInstallmentMode()
+        ? navBtn(pageName(9), "go:9", "calendar-clock", page === 9, inst.overdueRows.length, "red")
+        : navBtn(pageName(9), "go:9", "triangle-alert", page === 9, risk().length, "red")
+      : "",
+    hasMod("reports") ? navBtn(pageName(6), "go:6", icons[6], page === 6) : "",
+  ]
+    .filter(Boolean)
+    .join("");
 
   const toolsGroup = [
     isInst ? navBtn(t("calc_btn"), "opencalc", "circle-dollar-sign", false) : "",
-    navBtn(pageName(5), "go:5", icons[5], page === 5),
-    navBtn(pageName(4), "go:4", icons[4], page === 4, pending().length, "orange"),
-    navBtn(pageName(3), "go:3", icons[3], page === 3),
+    hasMod("automations") ? navBtn(pageName(5), "go:5", icons[5], page === 5) : "",
+    hasMod("agents") ? navBtn(pageName(4), "go:4", icons[4], page === 4, pending().length, "orange") : "",
+    hasMod("ask") ? navBtn(pageName(3), "go:3", icons[3], page === 3) : "",
   ]
     .filter(Boolean)
     .join("");
@@ -724,7 +797,7 @@ function render() {
     </button>
     <nav class="k-nav">
       ${mainGroup}
-      ${expanded ? `<div class="nav-grp">${ru ? "Инструменты" : "Tools"}</div>` : '<div class="nav-sep"></div>'}
+      ${toolsGroup ? (expanded ? `<div class="nav-grp">${ru ? "Инструменты" : "Tools"}</div>` : '<div class="nav-sep"></div>') : ""}
       ${toolsGroup}
     </nav>
     <div class="push"></div>
@@ -737,7 +810,7 @@ function render() {
       </button>
     </div>
   </aside>
-<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
+<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${hasMod("ask") ? B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai") : ""}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings, clientsPage, debtorsPage][page]()}</article></main>`;
   refresh();
@@ -750,7 +823,11 @@ function kpis(rows, glow = false) {
 }
 
 function isInstallmentMode() {
-  return db?.workspace?.template === "installments";
+  return (
+    db?.workspace?.template === "installments" ||
+    (Array.isArray(db?.workspace?.cfg?.modules) &&
+      db.workspace.cfg.modules.includes("installments"))
+  );
 }
 
 function addMonths(dateStr, m) {
@@ -1725,7 +1802,19 @@ function settings() {
       ) +
       "</div>"
     );
+  const activeMods = Array.isArray(db.workspace.cfg?.modules)
+    ? db.workspace.cfg.modules
+    : CRM_MODULES.map((m) => m[0]);
   return `<div class="two"><div class="stack">
+ ${owner ? card(
+   "Конструктор CRM",
+   `<p>Собирайте рабочее пространство под себя: включайте или убирайте разделы, этапы воронки, поля карточек и автоправила.</p>
+   <div class="bld-active-pills">${CRM_MODULES.filter(([id]) => activeMods.includes(id)).map(([, , lbl]) => pill(lbl, "blue")).join("")}</div>
+   ${B("Открыть конструктор", "openbuilder", "layout-grid", "dark")}`,
+   "",
+   `${activeMods.length} из ${CRM_MODULES.length} разделов включено`,
+   "summary",
+ ) : ""}
  ${card(
    t("business_setup"),
    head(esc(db.workspace.name), pill(db.workspace.currency, "blue") + pill(t("plan_badge", { plan: db.workspace.plan }), "purple")) +
@@ -1841,6 +1930,296 @@ function renderMetaSummary(entity, meta = {}) {
         )}</b></div>`,
     )
     .join("")}</div>`;
+}
+
+function openBuilder(firstRun = false) {
+  const curMods = Array.isArray(db.workspace.cfg?.modules)
+    ? [...db.workspace.cfg.modules]
+    : ["briefing", "clients", "deals", "payments", "reports"];
+  const mods = new Set(curMods);
+  const stages = db.workspace.stages.map((s) => ({ ...s }));
+  const fields = {
+    account: db.workspace.fields.account.map((f) => ({ ...f })),
+    deal: db.workspace.fields.deal.map((f) => ({ ...f })),
+  };
+  const recipeIds = new Set();
+  let curName = db.workspace.name;
+  let curCurrency = db.workspace.currency;
+  const colorMeta = [
+    ["purple", "Фиолетовый", "#7c5cff"],
+    ["blue", "Синий", "#2f7df6"],
+    ["orange", "Оранжевый", "#f59e0b"],
+    ["green", "Зелёный", "#16a34a"],
+    ["red", "Красный", "#ef4444"],
+  ];
+  const slugId = (prefix, label) =>
+    (String(label || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 20) || prefix) +
+    "_" +
+    Math.random().toString(36).slice(2, 6);
+
+  const hasField = (ent, key) => fields[ent].some((f) => f.key === key);
+
+  const paint = () => {
+    const syncDraft = () => {
+      const form = $("#builderForm");
+      if (!form) return;
+      curName = form.name.value;
+      curCurrency = form.currency.value;
+      form.querySelectorAll("[data-si]").forEach((row) => {
+        const s = stages[Number(row.dataset.si)];
+        if (!s) return;
+        s.name = row.querySelector('[data-sf="name"]').value;
+        s.kind = row.querySelector('[data-sf="kind"]').value;
+      });
+      form.querySelectorAll("[data-fi]").forEach((row) => {
+        const f = fields[row.dataset.ent]?.[Number(row.dataset.fi)];
+        if (!f) return;
+        f.label = row.querySelector('[data-ff="label"]').value;
+        f.type = row.querySelector('[data-ff="type"]').value;
+        f.required = row.querySelector('[data-ff="required"]').checked;
+        if (f.type === "select")
+          f.options = row
+            .querySelector('[data-ff="options"]')
+            .value.split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+        else delete f.options;
+      });
+    };
+
+    const showStages = mods.has("deals") || mods.has("installments");
+    const showAuto = mods.has("automations");
+    const stageRow = (s, i) =>
+      `<div class="setup-row" data-si="${i}" data-color="${esc(s.color)}">
+        <input data-sf="name" value="${esc(s.name)}" maxlength="40" placeholder="Название этапа" required>
+        <select data-sf="kind">${["open", "won", "lost"].map((k) => `<option value="${k}" ${s.kind === k ? "selected" : ""}>${esc(t("kind_" + k))}</option>`).join("")}</select>
+        <div class="color-swatches" role="radiogroup" aria-label="Цвет этапа">
+          ${colorMeta.map(([cid, label, hex]) => `<button type="button" class="swatch ${s.color === cid ? "on" : ""}" style="--sw:${hex}" data-scol="${i}:${cid}" title="${label}" aria-label="${label}"></button>`).join("")}
+        </div>
+        <button type="button" class="square" data-sdel="${i}">${I("trash")}</button>
+      </div>`;
+    const fieldRow = (entity, f, i) =>
+      `<div class="field-row" data-ent="${entity}" data-fi="${i}">
+        <input data-ff="label" value="${esc(f.label)}" maxlength="48" placeholder="Название поля" required>
+        <select data-ff="type">${["text", "number", "date", "select", "boolean"].map((tp) => `<option value="${tp}" ${f.type === tp ? "selected" : ""}>${esc(t("type_" + tp))}</option>`).join("")}</select>
+        <input data-ff="options" value="${esc((f.options || []).join(", "))}" placeholder="Варианты через запятую" ${f.type === "select" ? "" : "disabled"}>
+        <label class="check-line"><input type="checkbox" data-ff="required" ${f.required ? "checked" : ""}>*</label>
+        <button type="button" class="square" data-fdel="${entity}:${i}">${I("trash")}</button>
+      </div>`;
+
+    modal.classList.add("builder-dlg");
+    modal.innerHTML =
+      head(
+        firstRun ? "Соберите свою CRM" : "Конструктор CRM",
+        B("", "close", "x", "square", t("close")),
+      ) +
+      `<form class="setup-form" id="builderForm">
+        <p class="bld-lead">${firstRun ? "Вы выбрали «Пустую CRM». Отметьте нужные разделы, этапы и поля — всё лишнее будет скрыто, а поменять набор можно в любой момент в Настройках." : "Включите нужные разделы, настройте этапы и поля карточек. Существующие клиенты и оплаты сохранятся."}</p>
+        <div class="two">
+          ${field("Название бизнеса", "name", curName, "text", 'maxlength="80"')}
+          ${select("Валюта", "currency", CURRENCIES, curCurrency)}
+        </div>
+        <div class="detail-block">
+          ${head("1. Разделы CRM", `<small>${mods.size} из ${CRM_MODULES.length}</small>`)}
+          <div class="bld-presets">
+            ${BUILDER_PRESETS.map(([pid, label]) => `<button type="button" data-bpreset="${pid}">${esc(label)}</button>`).join("")}
+          </div>
+          <div class="bld-grid">
+            ${CRM_MODULES.map(([id, ic, title, desc]) => {
+              const on = mods.has(id);
+              return `<button type="button" class="bld-card ${on ? "on" : ""}" data-bmod="${id}" aria-pressed="${on}">
+                <span class="bld-ic">${I(ic, 18)}</span>
+                <span class="bld-txt"><b>${esc(title)}</b><small>${esc(desc)}</small></span>
+                <span class="bld-chk">${on ? I("check", 14) : ""}</span>
+              </button>`;
+            }).join("")}
+          </div>
+        </div>
+        ${showStages ? `<div class="detail-block">
+          ${head("2. Этапы воронки", '<button type="button" id="bldAddStage">' + I("plus") + "Добавить этап</button>")}
+          ${stages.map(stageRow).join("")}
+        </div>` : ""}
+        <div class="detail-block">
+          ${head(showStages ? "3. Поля карточек" : "2. Поля карточек", '<div class="tools"><button type="button" id="bldAddAcc">' + I("plus") + 'Поле клиента</button><button type="button" id="bldAddDeal">' + I("plus") + "Поле сделки</button></div>")}
+          <small>Быстро добавить готовые поля:</small>
+          <div class="bld-chips">
+            ${FIELD_CHIPS.map(([ent, key, label], idx) => `<button type="button" class="${hasField(ent, key) ? "on" : ""}" data-bchip="${idx}">${hasField(ent, key) ? "✓ " : "+ "}${esc(label)} <em>${ent === "account" ? "клиент" : "сделка"}</em></button>`).join("")}
+          </div>
+          ${fields.account.length ? `<small class="bld-sub">Клиент</small>${fields.account.map((f, i) => fieldRow("account", f, i)).join("")}` : ""}
+          ${fields.deal.length ? `<small class="bld-sub">Сделка</small>${fields.deal.map((f, i) => fieldRow("deal", f, i)).join("")}` : ""}
+          ${!fields.account.length && !fields.deal.length ? "<small>Пока нет доп. полей — выберите готовые выше или добавьте своё.</small>" : ""}
+        </div>
+        ${showAuto && (db.recipes || []).length ? `<div class="detail-block">
+          ${head((showStages ? "4" : "3") + ". Стартовые автоматизации", "<small>По желанию</small>")}
+          <div class="bld-recipes">
+            ${(db.recipes || []).map((rc) => `<label class="bld-rc"><input type="checkbox" data-brc="${esc(rc.id)}" ${recipeIds.has(rc.id) ? "checked" : ""}><span><b>${esc(rc.title)}</b><small>${esc(rc.desc)}</small></span></label>`).join("")}
+          </div>
+        </div>` : ""}
+        <div class="bld-foot">
+          ${firstRun ? '<button type="button" id="bldSkip">Пропустить (базовый набор)</button>' : '<button type="button" data-a="close">Отмена</button>'}
+          <button type="submit" class="dark">${firstRun ? "Собрать CRM" : "Сохранить конфигурацию"}</button>
+        </div>
+      </form>`;
+    if (!modal.open) modal.showModal();
+    refresh();
+
+    modal.querySelectorAll("[data-bmod]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const id = btn.dataset.bmod;
+        if (mods.has(id)) {
+          if (mods.size <= 1) return toast("Оставьте хотя бы один раздел");
+          mods.delete(id);
+          if (id === "installments") mods.delete("debtors");
+        } else {
+          mods.add(id);
+          if (id === "installments") {
+            mods.add("deals");
+            mods.add("payments");
+            mods.add("debtors");
+          }
+        }
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-bpreset]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const p = BUILDER_PRESETS.find((x) => x[0] === btn.dataset.bpreset);
+        if (!p) return;
+        mods.clear();
+        p[2].forEach((m) => mods.add(m));
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-bchip]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [ent, key, label, type, options] = FIELD_CHIPS[Number(btn.dataset.bchip)];
+        const existingIdx = fields[ent].findIndex((f) => f.key === key);
+        if (existingIdx >= 0) fields[ent].splice(existingIdx, 1);
+        else if (fields[ent].length < 20)
+          fields[ent].push(
+            options
+              ? { key, label, type, options: [...options], required: false }
+              : { key, label, type, required: false },
+          );
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-brc]").forEach((chk) => {
+      chk.onchange = () => {
+        if (chk.checked) recipeIds.add(chk.dataset.brc);
+        else recipeIds.delete(chk.dataset.brc);
+      };
+    });
+    const addStageBtn = $("#bldAddStage");
+    if (addStageBtn)
+      addStageBtn.onclick = () => {
+        syncDraft();
+        if (stages.length >= 12) return;
+        stages.push({
+          id: slugId("stage", "new"),
+          name: "Новый этап",
+          kind: "open",
+          color: "blue",
+        });
+        paint();
+      };
+    $("#bldAddAcc").onclick = () => {
+      syncDraft();
+      if (fields.account.length >= 20) return;
+      fields.account.push({
+        key: slugId("acc", "field"),
+        label: "Поле клиента",
+        type: "text",
+        required: false,
+      });
+      paint();
+    };
+    $("#bldAddDeal").onclick = () => {
+      syncDraft();
+      if (fields.deal.length >= 20) return;
+      fields.deal.push({
+        key: slugId("deal", "field"),
+        label: "Поле сделки",
+        type: "text",
+        required: false,
+      });
+      paint();
+    };
+    modal.querySelectorAll("[data-scol]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [idx, color] = btn.dataset.scol.split(":");
+        stages[Number(idx)].color = color;
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-sdel]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        if (stages.length <= 2) return toast("Нужно минимум 2 этапа");
+        stages.splice(Number(btn.dataset.sdel), 1);
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-fdel]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [ent, idx] = btn.dataset.fdel.split(":");
+        fields[ent].splice(Number(idx), 1);
+        paint();
+      };
+    });
+    modal.querySelectorAll('[data-ff="type"]').forEach((sel) => {
+      sel.onchange = () => {
+        syncDraft();
+        paint();
+      };
+    });
+    const skipBtn = $("#bldSkip");
+    if (skipBtn)
+      skipBtn.onclick = () => {
+        modal.close();
+        commit("workspace/cfg", {
+          modules: [...mods],
+          builder_done: true,
+        });
+      };
+    $("#builderForm").onsubmit = (e) => {
+      e.preventDefault();
+      syncDraft();
+      if (!stages.some((s) => s.kind === "open"))
+        return toast("Нужен хотя бы один рабочий этап");
+      if (!stages.some((s) => s.kind === "won"))
+        return toast("Нужен хотя бы один этап успеха");
+      if (!stages.some((s) => s.kind === "lost"))
+        return toast("Нужен хотя бы один этап отказа");
+      modal.close();
+      commit(
+        "workspace/settings",
+        {
+          name: curName.trim() || db.workspace.name,
+          currency: curCurrency,
+          stages,
+          fields,
+          cfg: { modules: [...mods], builder_done: true },
+          recipe_ids: [...recipeIds],
+        },
+        () => {
+          page = firstEnabledPage();
+          location.hash = slugs[page];
+          render();
+        },
+      );
+    };
+  };
+  paint();
 }
 
 function openBusinessSetup() {
@@ -2873,6 +3252,8 @@ async function action(key) {
       show();
       return;
     }
+    case "openbuilder":
+      return openBuilder(false);
     case "bizsetup":
       return openBusinessSetup();
     case "applytpl": {
@@ -3000,6 +3381,7 @@ async function action(key) {
         $("#matches").innerHTML =
           slugs
             .map((_, k) =>
+              (!PAGE_MOD[k] || hasMod(PAGE_MOD[k])) &&
               pageName(k).toLowerCase().includes(q)
                 ? B(esc(pageName(k)), "go:" + k, icons[k], "line")
                 : "",

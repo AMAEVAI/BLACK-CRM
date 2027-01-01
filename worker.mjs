@@ -218,6 +218,19 @@ function validateFields(raw) {
   return out;
 }
 
+const MODULE_IDS = [
+  "briefing",
+  "clients",
+  "deals",
+  "payments",
+  "debtors",
+  "installments",
+  "reports",
+  "automations",
+  "agents",
+  "ask",
+];
+
 function validateCfg(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const rounding = pick(Number(src.rounding ?? 0), [0, 50, 100, 500], "Invalid rounding step");
@@ -234,6 +247,12 @@ function validateCfg(raw) {
         .filter(Boolean)
     : [];
   const withdrawn_cents = integer(Number(src.withdrawn_cents ?? 0), 99999999999, 0);
+  let modules = null;
+  if (Array.isArray(src.modules)) {
+    const valid = [...new Set(src.modules.filter((m) => MODULE_IDS.includes(m)))];
+    modules = valid.length ? valid : ["briefing"];
+  }
+  const builder_done = src.builder_done === undefined ? true : !!src.builder_done;
   return {
     rounding,
     quiet_enabled,
@@ -242,6 +261,8 @@ function validateCfg(raw) {
     off_days,
     requisites,
     withdrawn_cents,
+    modules,
+    builder_done,
   };
 }
 
@@ -361,6 +382,16 @@ function parseWorkspace(row) {
 function createWorkspaceStmts(db, { wsId, userId, name, templateId, currency, locale }) {
   const tpl = getTemplate(templateId, locale);
   const wsCurrency = currency || tpl.currency;
+  const initFields =
+    tpl.id === "blank"
+      ? {
+          ...tpl.fields,
+          _cfg: {
+            modules: ["briefing", "clients", "deals", "payments", "reports"],
+            builder_done: false,
+          },
+        }
+      : tpl.fields;
   const stmts = [
     db.stmt(
       "INSERT INTO workspaces(id,name,slug,currency,template,stages_json,fields_json) VALUES(?,?,?,?,?,?,?)",
@@ -370,7 +401,7 @@ function createWorkspaceStmts(db, { wsId, userId, name, templateId, currency, lo
       wsCurrency,
       tpl.id,
       JSON.stringify(tpl.stages),
-      JSON.stringify(tpl.fields),
+      JSON.stringify(initFields),
     ),
     db.stmt(
       "INSERT INTO memberships(id,workspace_id,user_id,role) VALUES(?,?,?,'Owner')",
@@ -1681,12 +1712,27 @@ async function api(req, env) {
             );
           }
         }
+        const nextCfg =
+          tpl.id === "blank"
+            ? {
+                ...ws.cfg,
+                modules:
+                  ws.cfg.modules || [
+                    "briefing",
+                    "clients",
+                    "deals",
+                    "payments",
+                    "reports",
+                  ],
+                builder_done: false,
+              }
+            : { ...ws.cfg, modules: null, builder_done: true };
         stmts.push(
           db.stmt(
             "UPDATE workspaces SET template=?,stages_json=?,fields_json=? WHERE id=?",
             tpl.id,
             JSON.stringify(tpl.stages),
-            JSON.stringify({ ...tpl.fields, _cfg: ws.cfg }),
+            JSON.stringify({ ...tpl.fields, _cfg: nextCfg }),
             wsId,
           ),
         );
@@ -1734,6 +1780,7 @@ async function api(req, env) {
         const currency = pick(d.currency, CURRENCIES, "Unsupported currency");
         const stages = validateStages(d.stages);
         const fields = validateFields(d.fields);
+        const nextCfg = d.cfg ? validateCfg({ ...ws.cfg, ...d.cfg }) : ws.cfg;
         const allowed = new Set(stages.map((s) => s.id));
         const usedStages = await db.all(
           "SELECT DISTINCT stage FROM deals WHERE workspace_id=?",
@@ -1745,14 +1792,56 @@ async function api(req, env) {
             "Move deals before deleting stage: " + row.stage,
             409,
           );
-        await db.run(
-          "UPDATE workspaces SET name=?,currency=?,stages_json=?,fields_json=? WHERE id=?",
-          name,
-          currency,
-          JSON.stringify(stages),
-          JSON.stringify({ ...fields, _cfg: ws.cfg }),
-          wsId,
-        );
+        const stmts = [
+          db.stmt(
+            "UPDATE workspaces SET name=?,currency=?,stages_json=?,fields_json=? WHERE id=?",
+            name,
+            currency,
+            JSON.stringify(stages),
+            JSON.stringify({ ...fields, _cfg: nextCfg }),
+            wsId,
+          ),
+        ];
+        if (Array.isArray(d.recipe_ids) && d.recipe_ids.length) {
+          const allRecipes = getRecipes(me.locale || "en");
+          const existingRules = await db.all(
+            "SELECT event,threshold,action FROM rules WHERE workspace_id=?",
+            wsId,
+          );
+          for (const rid of d.recipe_ids) {
+            const rc = allRecipes.find((r) => r.id === rid);
+            if (!rc) continue;
+            const dup = existingRules.some(
+              (er) =>
+                er.event === rc.event &&
+                er.threshold === rc.threshold &&
+                er.action === rc.action,
+            );
+            if (!dup) {
+              stmts.push(
+                db.stmt(
+                  "INSERT INTO rules(id,workspace_id,name,event,threshold,action,review,active) VALUES(?,?,?,?,?,?,?,1)",
+                  uid(),
+                  wsId,
+                  rc.title,
+                  rc.event,
+                  rc.threshold,
+                  rc.action,
+                  rc.review,
+                ),
+              );
+              existingRules.push({
+                event: rc.event,
+                threshold: rc.threshold,
+                action: rc.action,
+              });
+            }
+          }
+        }
+        await db.batch(stmts);
+        if (Array.isArray(d.recipe_ids) && d.recipe_ids.length) {
+          await runReminders(db, env, wsId, me.locale || "en");
+        }
         break;
       }
       case "connection":

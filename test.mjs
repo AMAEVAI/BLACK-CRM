@@ -718,3 +718,62 @@ test("Partner invite link: owner-only, any-email guest accept, read-only & singl
   assert.equal(oState.workspace.name, "Partner Biz");
   assert.equal(oState.me.role, "Editor");
 });
+
+test("Blank CRM constructor: auto-triggers builder, persists modules/fields/recipes & resets on preset", async (t) => {
+  const { signup } = await setup(t);
+  const { api } = await signup({
+    email: "builder@biz.test",
+    workspaceName: "My Custom CRM",
+    template: "blank",
+    currency: "RUB",
+    locale: "ru",
+  });
+
+  let st = await api("state");
+  assert.equal(st.workspace.template, "blank");
+  assert.equal(st.workspace.cfg.builder_done, false);
+  assert.deepEqual(st.workspace.cfg.modules, [
+    "briefing",
+    "clients",
+    "deals",
+    "payments",
+    "reports",
+  ]);
+
+  // Save custom configuration from builder (including starter automation recipe)
+  await api("workspace/settings", {
+    name: "My Custom CRM",
+    currency: "RUB",
+    stages: st.workspace.stages,
+    fields: {
+      account: [{ key: "phone", label: "Телефон", type: "text", required: false }],
+      deal: [{ key: "product", label: "Товар / услуга", type: "text", required: false }],
+    },
+    cfg: {
+      modules: ["briefing", "clients", "deals", "installments", "automations"],
+      builder_done: true,
+    },
+    recipe_ids: ["pay_soon_wa", "pay_soon_wa"],
+  });
+
+  st = await api("state");
+  assert.equal(st.workspace.cfg.builder_done, true);
+  assert.deepEqual(st.workspace.cfg.modules, [
+    "briefing",
+    "clients",
+    "deals",
+    "installments",
+    "automations",
+  ]);
+  assert.equal(st.workspace.fields.account.length, 1);
+  assert.equal(st.workspace.fields.deal.length, 1);
+  // Deduplicated starter rule
+  assert.equal(st.rules.filter((r) => r.event === "PaymentSoon").length, 1);
+
+  // Reconfigure to a ready preset -> restores all default sections (modules: null)
+  await api("workspace/template", { template: "fashion" });
+  st = await api("state");
+  assert.equal(st.workspace.template, "fashion");
+  assert.equal(st.workspace.cfg.modules, null);
+  assert.equal(st.workspace.cfg.builder_done, true);
+});
