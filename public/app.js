@@ -12,6 +12,8 @@ const slugs = [
   "automations",
   "reports",
   "settings",
+  "clients",
+  "debtors",
 ];
 const icons = [
   "house",
@@ -90,7 +92,16 @@ const tu = (k) => {
   const lang = I18N.get() === "ru" ? "ru" : "en";
   return TEMPLATE_UI[tpl]?.[lang]?.[k] || TEMPLATE_UI.blank[lang][k];
 };
-const pageName = (i) => (i === 1 && db ? tu("nav1") : t("nav_" + i));
+const pageName = (i) =>
+  i === 8
+    ? tu("clients")
+    : i === 9
+      ? isInstallmentMode()
+        ? t("inst_debtors").split(" ")[0]
+        : t("at_risk")
+      : i === 1 && db
+        ? tu("nav1")
+        : t("nav_" + i);
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -603,12 +614,12 @@ function render() {
 
   const mainGroup = [
     navBtn(pageName(0), "go:0", icons[0], page === 0),
-    navBtn(tu("clients"), "clients", "users", false),
+    navBtn(tu("clients"), "go:8", "users", page === 8),
     navBtn(pageName(1), "go:1", icons[1], page === 1),
     navBtn(pageName(2), "go:2", icons[2], page === 2),
-    isInst
-      ? navBtn(t("inst_debtors").split(" ")[0], "debtors", "calendar-clock", false, inst.overdueRows.length, "red")
-      : navBtn(t("at_risk"), "risk", "triangle-alert", false, risk().length, "red"),
+    isInstallmentMode()
+      ? navBtn(pageName(9), "go:9", "calendar-clock", page === 9, inst.overdueRows.length, "red")
+      : navBtn(pageName(9), "go:9", "triangle-alert", page === 9, risk().length, "red"),
     navBtn(pageName(6), "go:6", icons[6], page === 6),
   ].join("");
 
@@ -644,6 +655,10 @@ function render() {
       ? B(esc(t("reset_demo")), "resetdemo", "rotate-ccw")
       : B(esc(t("profile")), "profile", "user-round")) +
       B(esc(t("sign_out")), "logout", "log-out", "dark"),
+    B(esc(t("export")), "accountsCSV", "download") +
+      control(esc(t("import")), "import", "upload") +
+      add,
+    isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : "",
   ];
   const titles = [
     t("welcome", { name: db.name.split(" ")[0] }),
@@ -654,6 +669,8 @@ function render() {
     pageName(5),
     pageName(6),
     t("workspace_settings"),
+    tu("clients"),
+    pageName(9),
   ];
   app.innerHTML = `<aside class="k-side ${expanded ? "wide" : ""}">
     <button type="button" class="k-brand" data-a="${db.demo ? "go:0" : "workspaces"}">
@@ -677,7 +694,7 @@ function render() {
   </aside>
 <main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
-<article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings][page]()}</article></main>`;
+<article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings, clientsPage, debtorsPage][page]()}</article></main>`;
   refresh();
   if (write)
     document.querySelectorAll(".deal").forEach((el) => (el.draggable = true));
@@ -1933,103 +1950,188 @@ function confirmAction(title, text, path, data) {
   );
 }
 
-function clients(kind = "clients") {
-  let active = kind === "risk" ? "risk" : kind === "unrated" ? "unrated" : "all";
-  let q = "";
+let clientTab = "all",
+  clientQuery = "",
+  debtorTab = "all";
+
+function clientsPage() {
+  const ru = I18N.get() === "ru";
   const listFor = (f) =>
     f === "risk"
       ? risk()
       : f === "unrated"
         ? db.accounts.filter((a) => a.health === null)
         : db.accounts;
-
-  const paintRows = () => {
-    const items = listFor(active).filter((a) =>
-      (a.name + " " + a.email + " " + Object.values(a.meta || {}).join(" "))
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-    );
-    const box = $("#matches");
-    if (!box) return;
-    box.innerHTML = items.length
-      ? items
-          .map((a) => {
-            const idx = db.accounts.indexOf(a);
-            const init = a.name
-              .trim()
-              .split(/\s+/)
-              .map((w) => w[0] || "")
-              .join("")
-              .slice(0, 2)
-              .toUpperCase() || "?";
-            const paid = db.payments
-              .filter((p) => p.account === a.id)
-              .reduce((s, p) => s + p.cents, 0);
-            const dealsN = db.deals.filter((d) => d.account === a.id).length;
-            const contact =
-              a.meta?.phone ||
-              a.email ||
-              db.contacts.find((c) => c.account === a.id)?.phone ||
-              a.meta?.city ||
-              a.meta?.channel ||
-              "";
-            const sub = [
-              contact,
-              dealsN ? dealsN + " " + (I18N.get() === "ru" ? "сд." : "deals") : "",
-              paid ? usd(paid) : "",
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            const hp =
-              a.health === null
-                ? pill(t("unrated"))
-                : pill(a.health, a.health < 60 ? "red" : a.health >= 80 ? "green" : "orange");
-            return `<button type="button" class="cli-row" data-a="account:${idx}">
-              <span class="cli-ava">${esc(init)}</span>
-              <span class="cli-info"><b>${esc(a.name)}</b><small>${esc(sub || t("no_entries"))}</small></span>
-              <span class="cli-end">${hp}</span>
-            </button>`;
-          })
-          .join("")
-      : empty(esc(t("no_records")));
-    refresh();
-  };
-
-  const ru = I18N.get() === "ru";
-  popup(
-    tu("clients") + " · " + db.accounts.length,
-    `<div class="cli-modal">
-      <div class="cli-bar">
-        <div class="cli-search">${I("search", 15)}<input id="lookup" placeholder="${esc(ru ? "Поиск по имени, email, телефону…" : "Search name, email, phone…")}"></div>
-        <div class="tools">
-          ${control(esc(tu("newClient")), "account", "plus", "dark")}
-          ${B("", "accountsCSV", "download", "square", t("export"))}
-          ${write ? B("", "import", "upload", "square", t("import")) : ""}
-        </div>
-      </div>
-      <div class="seg cli-tabs">
-        <button type="button" data-cf="all" class="${active === "all" ? "dark" : ""}">${esc(t("all"))} · ${db.accounts.length}</button>
-        <button type="button" data-cf="risk" class="${active === "risk" ? "dark" : ""}">${esc(t("at_risk"))} · ${risk().length}</button>
-        <button type="button" data-cf="unrated" class="${active === "unrated" ? "dark" : ""}">${esc(t("unrated"))} · ${db.accounts.filter((a) => a.health === null).length}</button>
-      </div>
-      <div id="matches" class="cli-list"></div>
-    </div>`,
+  const items = listFor(clientTab).filter((a) =>
+    (a.name + " " + a.email + " " + Object.values(a.meta || {}).join(" "))
+      .toLowerCase()
+      .includes(clientQuery.toLowerCase()),
   );
-  $("#lookup").oninput = (e) => {
-    q = e.target.value;
-    paintRows();
-  };
-  modal.querySelectorAll("[data-cf]").forEach((btn) => {
-    btn.onclick = () => {
-      active = btn.dataset.cf;
-      modal.querySelectorAll("[data-cf]").forEach((b) =>
-        b.classList.toggle("dark", b === btn),
-      );
-      paintRows();
-    };
+  const rows = items.map((a) => {
+    const idx = db.accounts.indexOf(a);
+    const phone =
+      a.meta?.phone ||
+      db.contacts.find((c) => c.account === a.id && c.phone)?.phone ||
+      a.email ||
+      "—";
+    const deals = db.deals.filter((d) => d.account === a.id);
+    const paid = db.payments
+      .filter((p) => p.account === a.id)
+      .reduce((s, p) => s + p.cents, 0);
+    const nowDay = today();
+    let owed = 0,
+      late = 0,
+      nextDue = "";
+    for (const d of deals) {
+      const sch = d.meta?._plan?.schedule || [];
+      for (const r of sch) {
+        const rem = r.cents - (r.paid_cents || 0);
+        if (rem <= 0) continue;
+        owed += rem;
+        if (r.due < nowDay) late += rem;
+        if (!nextDue || r.due < nextDue) nextDue = r.due;
+      }
+    }
+    const hp =
+      a.health === null
+        ? pill(t("unrated"))
+        : pill(a.health, a.health < 60 ? "red" : a.health >= 80 ? "green" : "orange");
+    return [
+      B(esc(a.name), "account:" + idx, "", "plain"),
+      esc(phone),
+      deals.length + "",
+      isInstallmentMode() ? usd(owed) : usd(paid),
+      isInstallmentMode() ? (late ? pill(usd(late), "red") : "—") : hp,
+      isInstallmentMode() ? (nextDue ? esc(nextDue) : "—") : esc(a.source),
+    ];
   });
-  paintRows();
+  const cols = isInstallmentMode()
+    ? [tu("clients"), t("phone"), tu("nav1"), t("inst_left"), t("inst_overdue"), ru ? "След. платёж" : "Next due"]
+    : [tu("clients"), t("phone") + " / Email", tu("nav1"), t("net_payments"), ru ? "Рейтинг" : "Rating", t("col_source")];
+  return card(
+    "",
+    `<div class="k-toolbar">
+      <div class="cli-search">${I("search", 15)}<input class="clifind" value="${esc(clientQuery)}" placeholder="${esc(ru ? "Имя, телефон, email…" : "Name, phone, email…")}"></div>
+      <div class="seg cli-tabs">
+        ${B(t("all") + " · " + db.accounts.length, "clitab:all", "", clientTab === "all" ? "dark" : "")}
+        ${B(t("at_risk") + " · " + risk().length, "clitab:risk", "", clientTab === "risk" ? "dark" : "")}
+        ${B(t("unrated") + " · " + db.accounts.filter((a) => a.health === null).length, "clitab:unrated", "", clientTab === "unrated" ? "dark" : "")}
+      </div>
+    </div>
+    <div id="clitable">${grid(cols, rows, t("no_records"))}</div>`,
+  );
 }
+
+function debtorsPage() {
+  const nowDay = today();
+  if (!isInstallmentMode()) {
+    return card(
+      t("at_risk"),
+      accountList(risk()),
+      control(esc(tu("newClient")), "account", "plus", "dark"),
+      esc(t("health_below")),
+    );
+  }
+  const all = installmentStats().overdueRows;
+  const nCall = all.filter((x) => !x.row.promise_day).length;
+  const nProm = all.filter((x) => x.row.promise_day && x.row.promise_day >= nowDay).length;
+  const nBrk = all.filter((x) => x.row.promise_day && x.row.promise_day < nowDay).length;
+  const list = all.filter((x) => {
+    const pd = x.row.promise_day;
+    if (debtorTab === "call") return !pd;
+    if (debtorTab === "promised") return pd && pd >= nowDay;
+    if (debtorTab === "broken") return pd && pd < nowDay;
+    return true;
+  });
+  const rows = list.map((item, seed) => {
+    const dIdx = db.deals.indexOf(item.deal);
+    const phone = dealPhone(item.deal, item.account);
+    const wa = waLink(
+      phone,
+      waReminderText(item.account?.name || "", item.row.n, item.deal.name, usd(item.remaining), item.row.due, seed),
+    );
+    const pd = item.row.promise_day;
+    const pBadge = pd
+      ? pill((pd < nowDay ? t("deb_broken") : t("deb_promised")) + " " + pd, pd < nowDay ? "red" : "blue")
+      : "—";
+    return [
+      B(esc(item.account?.name || "—") + "<small>" + esc(item.deal.name) + "</small>", "deal:" + dIdx, "", "tasklink"),
+      esc(phone || "—"),
+      pill(t("inst_days_late", { n: item.daysLate }), "red"),
+      pBadge,
+      "<b>" + usd(item.remaining) + "</b>",
+      `<div class="tools">${wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""}${write ? B(esc(t("deb_promise_btn")), "instpromise:" + dIdx + ":" + item.index, "calendar-days", "mini-act") + B(esc(t("inst_accept_pay")), "instpay:" + dIdx + ":" + item.index, "check", "dark mini-act") : ""}</div>`,
+    ];
+  });
+  return card(
+    "",
+    `<div class="k-toolbar">
+      <div class="seg cli-tabs">
+        ${B(t("deb_all") + " · " + all.length, "debtab:all", "", debtorTab === "all" ? "dark" : "")}
+        ${B(t("deb_call") + " · " + nCall, "debtab:call", "", debtorTab === "call" ? "dark" : "")}
+        ${B(t("deb_promised") + " · " + nProm, "debtab:promised", "", debtorTab === "promised" ? "dark" : "")}
+        ${B(t("deb_broken") + " · " + nBrk, "debtab:broken", "", debtorTab === "broken" ? "dark" : "")}
+      </div>
+      <small>${esc(t("inst_overdue"))}: <b>${usd(installmentStats().overdueCents)}</b></small>
+    </div>` + grid([t("accounts"), t("phone"), t("inst_overdue"), t("deb_promise_title"), t("value"), ""], rows, t("all_clear")),
+  );
+}
+
+function openAccountForm(x) {
+  const ru = I18N.get() === "ru";
+  const phoneField = fieldDefs("account").find((f) => f.key === "phone");
+  const restDefs = fieldDefs("account").filter((f) => f.key !== "phone");
+  const restInputs = restDefs.length
+    ? restDefs
+        .map((f) => {
+          const val = x?.meta?.[f.key] ?? "";
+          const name = "meta__" + f.key;
+          const req = f.required ? "required" : "";
+          if (f.type === "select")
+            return `<label>${esc(f.label)}<select name="${name}" ${req}><option value="">—</option>${f.options.map((o) => `<option value="${esc(o)}" ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+          if (f.type === "boolean")
+            return `<label class="check-line"><input type="checkbox" name="${name}" ${val === true ? "checked" : ""}>${esc(f.label)}</label>`;
+          return `<label>${esc(f.label)}<input name="${name}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}" value="${esc(val)}" ${req}></label>`;
+        })
+        .join("")
+    : "";
+  popup(
+    x ? t("edit_account") : tu("newClient"),
+    `<small class="k-sub">${ru ? "Достаточно имени — остальные данные можно заполнить позже." : "Name is enough — you can add details anytime."}</small>
+     <div class="inst-grid">
+       ${field(t("company"), "name", x?.name, "text", 'maxlength="140"')}
+       ${phoneField ? `<label>${esc(phoneField.label)}<input name="meta__phone" type="text" placeholder="+7 (999) 123-45-67" value="${esc(x?.meta?.phone || "")}"></label>` : `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>`}
+     </div>
+     <details class="k-more" ${x ? "open" : ""}>
+       <summary>${ru ? "Рейтинг, email, заметки и доп. поля" : "Rating, email, notes & extra fields"}</summary>
+       <div class="k-more-body">
+         <div class="inst-grid">
+           ${phoneField ? `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>` : ""}
+           <label>${esc(t("health_label"))}<input name="health" type="number" min="0" max="100" value="${esc(x?.health ?? "")}"></label>
+         </div>
+         ${restInputs}
+         <label>${esc(t("notes"))}<textarea name="notes" rows="3" maxlength="2000">${esc(x?.notes || "")}</textarea></label>
+       </div>
+     </details>
+     ${x ? `<div class="tools">${admin(esc(t("delete")), "delaccount:" + db.accounts.indexOf(x), "trash")}${B(esc(t("record_payment")), "payment:" + db.accounts.indexOf(x), "credit-card")}</div>` : ""}`,
+    (d, form) =>
+      commit("account", {
+        name: d.name,
+        email: d.email || "",
+        notes: d.notes || "",
+        health: d.health === "" || d.health === undefined ? null : Number(d.health),
+        meta: collectMeta("account", form),
+        id: x?.id,
+        version: x?.version,
+      }),
+    x ? t("save") : tu("newClient"),
+  );
+}
+function clients(kind = "clients") {
+  clientTab = kind === "risk" ? "risk" : kind === "unrated" ? "unrated" : "all";
+  return go(8);
+}
+
 
 function openDebtors() {
   let tab = "all";
@@ -2311,7 +2413,165 @@ function printContract(deal) {
   setTimeout(() => document.body.classList.remove("printing-contract"), 400);
 }
 
+function openContractStudio(dItem, defaultStage = "", defaultAccount = "", preset = null) {
+  const ru = I18N.get() === "ru";
+  const existingPlan = dItem?.meta?._plan || null;
+  let name = dItem?.name || "";
+  let account = dItem?.account || defaultAccount || db.accounts[0]?.id || "";
+  let stage = defaultStage || dItem?.stage || stagesList()[0]?.id || "";
+  let close_day = dItem?.close_day || today();
+  let cost = preset ? preset.cost_cents / 100 : existingPlan?.cost_cents !== undefined ? existingPlan.cost_cents / 100 : dItem ? dItem.cents / 100 : 0;
+  let markupMode = "pct";
+  let markupVal = preset && preset.cost_cents ? Math.round((preset.markup_cents / preset.cost_cents) * 100) : existingPlan?.markup_cents && existingPlan?.cost_cents ? Math.round((existingPlan.markup_cents / existingPlan.cost_cents) * 100) : 20;
+  let downMode = "pct";
+  let downVal = 20;
+  if (preset && preset.cost_cents + preset.markup_cents > 0) {
+    downMode = "abs";
+    downVal = preset.down_cents / 100;
+  } else if (existingPlan) {
+    downMode = "abs";
+    downVal = existingPlan.down_cents / 100;
+  }
+  let months = preset ? preset.months : existingPlan ? existingPlan.months : 12;
+  let firstDue = preset?.first_due || existingPlan?.first_due || addMonths(today(), 1);
+  let roundStep = preset?.roundStep ?? wsCfg().rounding ?? 100;
+  let guarantor = existingPlan?.guarantor || "";
+  let guarantorPhone = existingPlan?.guarantor_phone || "";
+
+  const compute = () => {
+    const costC = Math.round(Math.max(0, cost) * 100);
+    const markupC = markupMode === "pct" ? Math.round((costC * Math.max(0, markupVal)) / 100) : Math.round(Math.max(0, markupVal) * 100);
+    const totalC = costC + markupC;
+    const downC = downMode === "pct" ? Math.round((totalC * Math.min(90, Math.max(0, downVal))) / 100) : Math.min(totalC, Math.round(Math.max(0, downVal) * 100));
+    const sched = buildSchedule(totalC, downC, Math.max(1, Math.min(60, months)), firstDue, roundStep);
+    return { costC, markupC, totalC, downC, remC: Math.max(0, totalC - downC), monthlyC: sched[0]?.cents || 0, sched };
+  };
+
+  const paint = () => {
+    const c = compute();
+    const missing = [];
+    if (!account) missing.push(ru ? "клиент" : "client");
+    if (!name.trim()) missing.push(ru ? "название товара" : "item name");
+    if (c.costC <= 0) missing.push(ru ? "цена товара" : "item price");
+    modal.innerHTML =
+      head(esc(dItem ? t("edit_deal") : tu("newDeal")), B("", "close", "x", "square", t("close"))) +
+      `<div class="cs-grid">
+        <div class="cs-left">
+          <div class="cs-sec">
+            <h4>${ru ? "Участники" : "Parties"}</h4>
+            <div class="inst-grid">
+              <label>${esc(tu("clients"))}<select id="csAcc">${db.accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === account ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+              <label>${esc(t("inst_guarantor"))}<input id="csGuar" value="${esc(guarantor)}" placeholder="${ru ? "Необязательно" : "Optional"}"></label>
+            </div>
+            <label>${esc(t("inst_guarantor_phone"))}<input id="csGPh" value="${esc(guarantorPhone)}" placeholder="+7 ..."></label>
+          </div>
+          <div class="cs-sec">
+            <h4>${ru ? "Товар и стоимость" : "Item & price"}</h4>
+            <div class="inst-grid">
+              <label>${esc(t("opportunity"))}<input id="csName" value="${esc(name)}" placeholder="${esc(tu("dealPh"))}"></label>
+              <label>${esc(t("inst_cost"))} (${esc(db.workspace.currency)})<input id="csCost" type="number" min="0" step="100" value="${cost || ""}"></label>
+            </div>
+          </div>
+          <div class="cs-sec">
+            <h4>${ru ? "Условия рассрочки" : "Terms"}</h4>
+            <div class="cs-terms">
+              <div>
+                <div class="row"><small>${esc(t("inst_markup"))}</small><div class="seg cs-seg"><button type="button" data-mm="pct" class="${markupMode === "pct" ? "dark" : ""}">%</button><button type="button" data-mm="abs" class="${markupMode === "abs" ? "dark" : ""}">${esc(db.workspace.currency)}</button></div></div>
+                <input id="csMarkup" type="number" min="0" step="1" value="${markupVal}">
+                ${markupMode === "pct" ? `<div class="pill-row">${[10, 15, 20, 25, 30].map((v) => `<button type="button" data-pm="${v}" class="${markupVal === v ? "dark" : ""}">${v}%</button>`).join("")}</div>` : ""}
+              </div>
+              <div>
+                <small>${esc(t("inst_months"))}</small>
+                <input id="csMo" type="number" min="1" max="60" value="${months}">
+                <div class="pill-row">${[3, 6, 12, 24, 36].map((v) => `<button type="button" data-mo="${v}" class="${months === v ? "dark" : ""}">${v}</button>`).join("")}</div>
+              </div>
+              <div>
+                <div class="row"><small>${esc(t("inst_down"))}</small><div class="seg cs-seg"><button type="button" data-dm="pct" class="${downMode === "pct" ? "dark" : ""}">%</button><button type="button" data-dm="abs" class="${downMode === "abs" ? "dark" : ""}">${esc(db.workspace.currency)}</button></div></div>
+                <input id="csDown" type="number" min="0" step="1" value="${downVal}">
+                ${downMode === "pct" ? `<div class="pill-row">${[0, 10, 20, 30, 50].map((v) => `<button type="button" data-pd="${v}" class="${downVal === v ? "dark" : ""}">${v}%</button>`).join("")}</div>` : ""}
+              </div>
+            </div>
+            <div class="inst-grid" style="margin-top:10px">
+              <label>${esc(t("inst_first_due"))}<input id="csDue" type="date" value="${esc(firstDue)}"></label>
+              <label>${esc(t("stage"))}<select id="csStage">${stagesList().map((st) => `<option value="${esc(st.id)}" ${st.id === stage ? "selected" : ""}>${esc(st.name)}</option>`).join("")}</select></label>
+            </div>
+          </div>
+        </div>
+        <aside class="cs-right">
+          <small>${esc(t("inst_monthly"))}</small>
+          <strong class="cs-big">${c.totalC > 0 ? usd(c.monthlyC) : "—"}</strong>
+          <div class="cs-line"><span>${esc(t("inst_cost"))}</span><b>${usd(c.costC)}</b></div>
+          <div class="cs-line"><span>${esc(t("inst_markup"))}</span><b>${usd(c.markupC)}</b></div>
+          <div class="cs-line"><span>${esc(t("inst_total"))}</span><b>${usd(c.totalC)}</b></div>
+          <div class="cs-line"><span>${esc(t("inst_down"))}</span><b>${usd(c.downC)}</b></div>
+          <div class="cs-line"><span>${esc(t("inst_remainder"))}</span><b>${usd(c.remC)}</b></div>
+          <label class="cs-round">${esc(t("calc_rounding"))}<select id="csRnd">${[0, 50, 100, 500].map((v) => `<option value="${v}" ${roundStep === v ? "selected" : ""}>${v ? v + " " + esc(db.workspace.currency) : esc(t("calc_round_none"))}</option>`).join("")}</select></label>
+          ${missing.length ? `<div class="cs-miss">${ru ? "Осталось:" : "Missing:"} ${esc(missing.join(", "))}</div>` : `<div class="cs-mini-sched">${c.sched.slice(0, 4).map((r) => `<div class="cs-line"><span>#${r.n} · ${r.due}</span><b>${usd(r.cents)}</b></div>`).join("")}${c.sched.length > 4 ? `<small>+${c.sched.length - 4} ${ru ? "плат." : "more"}</small>` : ""}</div>`}
+          <button type="button" id="csSave" class="dark" ${missing.length ? "disabled" : ""}>${esc(dItem ? t("save") : t("calc_create_deal"))}</button>
+        </aside>
+      </div>`;
+    if (!modal.open) modal.showModal();
+    refresh();
+    const bind = (id, fn, ev = "onchange") => { const el = $(id); if (el) el[ev] = () => { fn(el.value); paint(); }; };
+    bind("#csAcc", (v) => (account = v));
+    bind("#csGuar", (v) => (guarantor = v));
+    bind("#csGPh", (v) => (guarantorPhone = v));
+    bind("#csName", (v) => (name = v));
+    bind("#csCost", (v) => (cost = Number(v || 0)));
+    bind("#csMarkup", (v) => (markupVal = Number(v || 0)));
+    bind("#csMo", (v) => (months = Math.max(1, Math.min(60, Math.round(Number(v || 1))))));
+    bind("#csDown", (v) => (downVal = Number(v || 0)));
+    bind("#csDue", (v) => (firstDue = v));
+    bind("#csStage", (v) => (stage = v));
+    bind("#csRnd", (v) => (roundStep = Number(v || 0)));
+    modal.querySelectorAll("[data-mm]").forEach((b) => (b.onclick = () => { markupMode = b.dataset.mm; paint(); }));
+    modal.querySelectorAll("[data-dm]").forEach((b) => (b.onclick = () => { downMode = b.dataset.dm; paint(); }));
+    modal.querySelectorAll("[data-pm]").forEach((b) => (b.onclick = () => { markupVal = Number(b.dataset.pm); paint(); }));
+    modal.querySelectorAll("[data-pd]").forEach((b) => (b.onclick = () => { downVal = Number(b.dataset.pd); paint(); }));
+    modal.querySelectorAll("[data-mo]").forEach((b) => (b.onclick = () => { months = Number(b.dataset.mo); paint(); }));
+    $("#csSave").onclick = () => {
+      const f = compute();
+      const reuse =
+        existingPlan &&
+        existingPlan.cost_cents === f.costC &&
+        existingPlan.markup_cents === f.markupC &&
+        existingPlan.down_cents === f.downC &&
+        existingPlan.months === months &&
+        existingPlan.first_due === firstDue;
+      modal.close();
+      guard(() =>
+        commit("deal", {
+          account,
+          name: name.trim(),
+          stage,
+          close_day,
+          cents: f.totalC,
+          id: dItem?.id,
+          version: dItem?.version,
+          meta: {
+            ...(dItem?.meta || {}),
+            _plan: {
+              cost_cents: f.costC,
+              markup_cents: f.markupC,
+              down_cents: f.downC,
+              months,
+              first_due: firstDue,
+              guarantor: guarantor.trim(),
+              guarantor_phone: guarantorPhone.trim(),
+              schedule: reuse ? existingPlan.schedule : f.sched,
+            },
+          },
+        }),
+      );
+    };
+  };
+  paint();
+}
+
 function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = null) {
+  if ((isInstallmentMode() || dItem?.meta?._plan || preset) && (!dItem || dItem.meta?._plan?.cost_cents !== undefined)) {
+    return openContractStudio(dItem, defaultStage, defaultAccount, preset);
+  }
   const existingPlan = dItem?.meta?._plan || null;
   const showCalc = isInstallmentMode() || !!existingPlan || !!preset;
   const costVal = preset
@@ -2737,33 +2997,18 @@ async function action(key) {
     case "risk":
     case "unrated":
       return clients(a);
+    case "clitab":
+      clientTab = s;
+      break;
+    case "debtab":
+      debtorTab = s;
+      break;
     case "account":
       if (x) return accountView(x);
     case "editaccount":
       if (!write)
         return popup(x.name, `<p>${esc(x.email)}<br>${esc(x.notes)}</p>`);
-      return popup(
-        x ? t("edit_account") : t("new_account"),
-        field(t("company"), "name", x?.name, "text", 'maxlength="140"') +
-          `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>` +
-          `<label>${esc(t("health_label"))}<input name="health" type="number" min="0" max="100" value="${esc(x?.health ?? "")}"></label>` +
-          `<label>${esc(t("notes"))}<textarea name="notes" maxlength="2000">${esc(x?.notes || "")}</textarea></label>` +
-          renderCustomInputs("account", x?.meta) +
-          (x
-            ? admin(esc(t("delete")), "delaccount:" + i, "trash") +
-              B(esc(t("record_payment")), "payment:" + i, "credit-card")
-            : ""),
-        (d, form) =>
-          commit("account", {
-            name: d.name,
-            email: d.email,
-            notes: d.notes,
-            health: d.health === "" ? null : Number(d.health),
-            meta: collectMeta("account", form),
-            id: x?.id,
-            version: x?.version,
-          }),
-      );
+      return openAccountForm(x);
     case "dealCSV":
       return csv([
         ["Deal", "Account", "Amount", "Currency", "Stage", "Close date"],
@@ -3365,6 +3610,15 @@ document.oninput = (e) => {
     payQuery = e.target.value;
     $("#paytable").outerHTML = payTable();
     refresh();
+  } else if (e.target.matches(".clifind")) {
+    clientQuery = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const inp = $(".clifind");
+    if (inp) {
+      inp.focus();
+      inp.setSelectionRange(pos, pos);
+    }
   } else if (e.target.matches(".find")) {
     query = e.target.value;
     $("#tasktable").outerHTML = taskTable();
@@ -3376,6 +3630,19 @@ document.onkeydown = (e) => {
   if ((e.metaKey || e.ctrlKey) && ["k", "j"].includes(e.key)) {
     e.preventDefault();
     guard(() => action(e.key === "k" ? "search" : "go:3"));
+  }
+  if (
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === "p" &&
+    !e.target.closest("input,textarea,select") &&
+    !modal.open &&
+    write &&
+    db.accounts.length
+  ) {
+    e.preventDefault();
+    guard(() => action("payment"));
   }
   if (e.key === "Enter" && e.target.closest("#ask") && !e.shiftKey) {
     e.preventDefault();

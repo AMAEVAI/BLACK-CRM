@@ -3070,3 +3070,242 @@ aside.k-side.wide .k-user {
     padding: 0 !important;
   }
 }
+
+/* Khyro-exact calm design tokens, flat sidebar, full-page toolbars & 2-col Contract Studio */
+body {
+  background: #f7f8fa;
+  color: #262a33;
+}
+#app {
+  padding: 0;
+  gap: 0;
+  max-width: none;
+  min-height: 100vh;
+  align-items: stretch;
+}
+main {
+  padding: 14px clamp(16px, 2vw, 28px) 32px;
+  min-width: 0;
+  flex: 1;
+}
+header .ai {
+  background: #262a33 !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+header .ai:hover {
+  background: #14161b !important;
+}
+header .ai kbd {
+  color: #cfd3dc;
+}
+aside.k-side {
+  width: 60px;
+  min-width: 60px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-right: 1px solid #e5e5e5 !important;
+  background: #f7f8fa !important;
+  padding: 10px 8px;
+}
+aside.k-side.wide {
+  width: 224px;
+  min-width: 224px;
+  padding: 10px 8px;
+}
+aside.k-side .nav-it {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px !important;
+  border-radius: 10px !important;
+  font-size: 13px;
+  font-weight: 400;
+  color: #606772;
+}
+aside.k-side .nav-it:hover {
+  background: rgba(26, 51, 51, 0.04);
+  color: #262a33;
+}
+aside.k-side .nav-it.active {
+  background: rgba(33, 44, 55, 0.09);
+  color: #262a33;
+  font-weight: 500;
+}
+.k-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.k-toolbar .cli-search {
+  max-width: 340px;
+  background: rgba(32, 48, 48, 0.06);
+  border: 0;
+  border-radius: 10px;
+  min-height: 32px;
+}
+.k-sub {
+  display: block;
+  color: #606772;
+  margin: -6px 0 4px;
+}
+.k-more {
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fafbfc;
+}
+.k-more summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #4b5260;
+}
+.k-more-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* 2-Column Contract Studio */
+dialog:has(.cs-grid) {
+  width: min(980px, 96vw);
+  max-height: 90vh;
+}
+.cs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.95fr);
+  gap: 18px;
+  align-items: start;
+}
+.cs-left {
+  background: #ffffff;
+  border: 1px solid #e5e5e5;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.cs-sec {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+.cs-sec + .cs-sec {
+  border-top: 1px solid #e5e5e5;
+}
+.cs-sec h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #262a33;
+}
+.cs-terms {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.cs-terms input {
+  margin-top: 4px;
+}
+.cs-seg {
+  gap: 2px;
+  background: #f0f1f3;
+  padding: 2px;
+  border-radius: 7px;
+}
+.cs-seg button {
+  min-height: 20px !important;
+  padding: 0 7px !important;
+  font-size: 10.5px !important;
+  border-radius: 5px !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent;
+}
+.cs-seg button.dark {
+  background: #ffffff !important;
+  color: #262a33 !important;
+  box-shadow: 0 1px 2px #0001 !important;
+}
+.cs-right {
+  position: sticky;
+  top: 0;
+  background: #f9fafb;
+  border: 1px solid #e5e5e5;
+  border-radius: 14px;
+  padding: 16px;
+  display: grid;
+  gap: 9px;
+}
+.cs-big {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: #111318;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 4px;
+}
+.cs-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #606772;
+}
+.cs-line b {
+  color: #262a33;
+  font-variant-numeric: tabular-nums;
+}
+.cs-round {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: #606772;
+  padding-top: 6px;
+  border-top: 1px solid #e5e5e5;
+}
+.cs-miss {
+  font-size: 11.5px;
+  color: #b54708;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.cs-mini-sched {
+  display: grid;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid #e5e5e5;
+}
+@media (max-width: 900px) {
+  #app {
+    display: block;
+    padding: 0 0 74px;
+  }
+  main {
+    padding: 10px 12px 18px;
+  }
+  aside.k-side,
+  aside.k-side.wide {
+    position: fixed;
+    top: auto;
+    bottom: 6px;
+    left: 6px;
+    right: 6px;
+    height: 54px;
+    width: auto;
+    min-width: 0;
+    border: 1px solid #e5e5e5 !important;
+    border-radius: 16px !important;
+    z-index: 20;
+  }
+  .cs-grid,
+  .cs-terms {
+    grid-template-columns: 1fr;
+  }
+}
