@@ -585,8 +585,10 @@ function login(message = "") {
          <button type="button" class="oauth-btn oauth-vk" data-a="oauth:vk"><span class="oa-badge">VK</span>VK ID${authProvidersState.vk ? "" : " <em>скоро</em>"}</button>
        </div>`;
   const consentHtml = `<label class="auth-consent"><input type="checkbox" name="consent" required><span>Я даю согласие на обработку персональных данных (152-ФЗ) и принимаю <button type="button" class="link-btn" data-a="legal:privacy">Политику конфиденциальности</button> и <button type="button" class="link-btn" data-a="legal:terms">Оферту</button>.</span></label>`;
+  const pwField = (label, name, ac) =>
+    `<label>${esc(label)}<span class="pw-wrap"><input name="${name}" type="password" autocomplete="${ac}" ${ac === "new-password" ? 'minlength="8" maxlength="128"' : ""} required><button type="button" class="pw-eye" data-a="togglepw" aria-label="Показать пароль">${I("eye", 16)}</button></span></label>`;
   const formHtml = isSignup
-    ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80"')}${select(t("currency"), "currency", CURRENCIES, "RUB")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}${consentHtml}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
+    ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60" placeholder="Например: Ислам"')}${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${pwField(t("password"), "password", "new-password")}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80" placeholder="Название компании или магазина"')}${select(t("currency"), "currency", CURRENCIES, "RUB")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}${consentHtml}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
     : isOtp
       ? `<form id="otpForm">
           <div class="auth-ch">
@@ -601,9 +603,9 @@ function login(message = "") {
               : `<button type="submit" class="dark">Получить код ${I("arrow-right")}</button>`
           }
         </form>`
-      : `<form id="login">${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${field(t("password"), "password", "", "password", 'autocomplete="current-password"')}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`;
+      : `<form id="login">${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${pwField(t("password"), "password", "current-password")}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`;
 
-  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top">${B(esc(t("back")), "authmode:landing", "arrow-left", "auth-back")}${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : isOtp ? "Быстрый вход по одноразовому коду на российский номер" : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", authMode === "login" ? "active" : "")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}${B("По коду", "authmode:otp", "", isOtp ? "active" : "")}</div>${formHtml}${oauthBlock}<p id="error">${esc(message)}</p><div class="auth-legal-foot"><button type="button" class="link-btn" data-a="legal:privacy">Политика (152-ФЗ)</button> · <button type="button" class="link-btn" data-a="legal:terms">Оферта</button></div></section></div>`;
+  app.innerHTML = `<div class="login"><section class="auth-wide ${isSignup ? "auth-signup" : ""}"><div class="auth-top"><div class="auth-brand"><img src="/black.svg" width="28" height="28" alt=""><span>BLACK CRM</span></div>${B(esc(t("back")), "authmode:landing", "arrow-left", "auth-back")}</div><p class="auth-sub">${esc(isSignup ? t("auth_sub_signup") : isOtp ? "Быстрый вход по коду на российский номер" : t("auth_sub_login"))}</p><div class="auth-tabs">${B("Войти", "authmode:login", "", authMode === "login" ? "active" : "")}${B("Регистрация", "authmode:signup", "", isSignup ? "active" : "")}${B("По коду", "authmode:otp", "", isOtp ? "active" : "")}</div>${formHtml}<p id="error">${esc(message)}</p>${oauthBlock}<div class="auth-legal-foot"><button type="button" class="link-btn" data-a="legal:privacy">Политика (152-ФЗ)</button><span>·</span><button type="button" class="link-btn" data-a="legal:terms">Оферта</button></div></section></div>`;
   refresh();
 }
 
@@ -3220,6 +3222,16 @@ async function action(key) {
     }
     if (db) render();
     else login();
+    return;
+  }
+  if (a === "togglepw") {
+    const inp = b.closest(".pw-wrap")?.querySelector("input");
+    if (!inp) return;
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    b.innerHTML = I(show ? "eye-off" : "eye", 16);
+    b.setAttribute("aria-label", show ? "Скрыть пароль" : "Показать пароль");
+    refresh();
     return;
   }
   if (a === "legal") {
