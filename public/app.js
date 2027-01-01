@@ -2140,7 +2140,7 @@ async function action(key) {
         db.workspaces
           .map((w) =>
             B(
-              `<span>${esc(w.name)}<small>${esc(w.currency)} · ${esc(w.role)}</small></span>`,
+              `<span>${esc(w.name)}<small>${esc(t("tpl_" + (w.template || "blank")))} · ${esc(w.currency)} · ${esc(t("role_" + w.role) || w.role)}</small></span>`,
               "switchws:" + w.id,
               w.id === db.workspace.id ? "check" : "building-2",
               "line" + (w.id === db.workspace.id ? " active" : ""),
@@ -2203,11 +2203,26 @@ async function action(key) {
       }[s];
       return popup(
         t("tpl_" + s),
-        `<p>${esc(preview)}</p><small>${ru ? "Все клиенты и оплаты сохранятся. Существующие сделки автоматически перенесутся на подходящие этапы." : "All clients and payments stay safe. Existing deals map automatically to matching stages."}</small>`,
-        () => commit("workspace/template", { template: s }, () => go(1)),
-        t("apply_btn"),
+        `<p>${esc(preview)}</p>
+        <div class="tpl-choice">
+          <button type="button" class="dark" data-a="createfromtpl:${esc(s)}">${esc(ru ? "Создать чистый бизнес (отдельные клиенты и деньги)" : "Create clean workspace (separate data)")}</button>
+          <button type="button" data-a="reconfigtpl:${esc(s)}">${esc(ru ? "Перенастроить текущий бизнес" : "Reconfigure current workspace")}</button>
+        </div>
+        <small>${esc(ru ? "Рекомендуем создать отдельный бизнес: так данные из текущего шаблона не смешаются с новым. Переключаться между ними можно сверху в шапке." : "Recommended: create a separate workspace so clients and payments stay completely isolated. Switch anytime from the top bar.")}</small>`,
       );
     }
+    case "createfromtpl":
+      return commit(
+        "workspace",
+        {
+          name: t("tpl_" + s),
+          template: s,
+          currency: db.workspace.currency,
+        },
+        () => go(0),
+      );
+    case "reconfigtpl":
+      return commit("workspace/template", { template: s }, () => go(1));
     case "recipe": {
       const rc = (db.recipes || [])[i];
       if (!rc) return;

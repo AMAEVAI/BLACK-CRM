@@ -1182,7 +1182,7 @@ async function api(req, env) {
       demo
         ? [{ id: "demo", name: ws.name, role: "Owner" }]
         : db.all(
-            "SELECT w.id,w.name,w.currency,m.role FROM memberships m JOIN workspaces w ON w.id=m.workspace_id WHERE m.user_id=? ORDER BY m.created,m.rowid",
+            "SELECT w.id,w.name,w.currency,w.template,m.role FROM memberships m JOIN workspaces w ON w.id=m.workspace_id WHERE m.user_id=? ORDER BY m.created,m.rowid",
             me.id,
           ),
     ]);
