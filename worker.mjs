@@ -218,6 +218,33 @@ function validateFields(raw) {
   return out;
 }
 
+function validateCfg(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const rounding = pick(Number(src.rounding ?? 0), [0, 50, 100, 500], "Invalid rounding step");
+  const quiet_enabled = !!src.quiet_enabled;
+  const quiet_from = integer(Number(src.quiet_from ?? 21), 23, 0);
+  const quiet_to = integer(Number(src.quiet_to ?? 9), 23, 0);
+  const off_days = Array.isArray(src.off_days)
+    ? [...new Set(src.off_days.map((n) => integer(Number(n), 6, 0)))]
+    : [];
+  const requisites = Array.isArray(src.requisites)
+    ? src.requisites
+        .slice(0, 20)
+        .map((r) => str(String(r), 160))
+        .filter(Boolean)
+    : [];
+  const withdrawn_cents = integer(Number(src.withdrawn_cents ?? 0), 99999999999, 0);
+  return {
+    rounding,
+    quiet_enabled,
+    quiet_from,
+    quiet_to,
+    off_days,
+    requisites,
+    withdrawn_cents,
+  };
+}
+
 function validatePlan(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const cost = integer(raw.cost_cents ?? 0, 99999999999, 0);
@@ -237,12 +264,17 @@ function validatePlan(raw) {
     const paid_cents = integer(row.paid_cents ?? 0, cents, 0);
     const paid_day = row.paid_day ? str(row.paid_day, 10) : null;
     check(!paid_day || validDate(paid_day), "Invalid paid date");
+    const promise_day = row.promise_day ? str(row.promise_day, 10) : null;
+    check(!promise_day || validDate(promise_day), "Invalid promise date");
+    const promise_note = row.promise_note ? str(String(row.promise_note), 160, true) : "";
     return {
       n: idx + 1,
       due,
       cents,
       paid_cents,
       paid_day,
+      promise_day,
+      promise_note,
     };
   });
   return {
@@ -309,6 +341,8 @@ function validateMeta(raw, defs, allowPlan = false) {
 
 function parseWorkspace(row) {
   if (!row) return null;
+  const rawFields = JSON.parse(row.fields_json || "{}");
+  const cfg = validateCfg(rawFields._cfg);
   return {
     id: row.id,
     name: row.name,
@@ -316,7 +350,8 @@ function parseWorkspace(row) {
     currency: row.currency,
     template: row.template,
     stages: JSON.parse(row.stages_json),
-    fields: JSON.parse(row.fields_json),
+    fields: { account: rawFields.account || [], deal: rawFields.deal || [] },
+    cfg,
     plan: row.plan,
     sub_status: row.sub_status,
     created: row.created,
@@ -603,15 +638,29 @@ async function execute(db, env, wsId, id) {
   }
 }
 
-async function runReminders(db, env, wsId, locale = "ru") {
+async function runReminders(db, env, wsId, locale = "ru", force = true) {
   const ru = locale === "ru";
+  const wsRow = await db.get("SELECT currency,fields_json FROM workspaces WHERE id=?", wsId);
+  const cfg = validateCfg(JSON.parse(wsRow?.fields_json || "{}")._cfg);
+  if (!force) {
+    const dt = new Date();
+    const hour = dt.getUTCHours();
+    const dow = dt.getUTCDay(); // 0=Sun..6=Sat
+    if (cfg.off_days.includes(dow)) return { created: 0, skipped: "off_day" };
+    if (cfg.quiet_enabled) {
+      const inQuiet =
+        cfg.quiet_from > cfg.quiet_to
+          ? hour >= cfg.quiet_from || hour < cfg.quiet_to
+          : hour >= cfg.quiet_from && hour < cfg.quiet_to;
+      if (inQuiet) return { created: 0, skipped: "quiet_hours" };
+    }
+  }
   const rules = await db.all(
     "SELECT * FROM rules WHERE workspace_id=? AND active=1 AND event IN ('PaymentSoon','PaymentOverdue')",
     wsId,
   );
   if (!rules.length) return { created: 0 };
-  const ws = await db.get("SELECT currency FROM workspaces WHERE id=?", wsId);
-  const currency = ws?.currency || "RUB";
+  const currency = wsRow?.currency || "RUB";
   const deals = await db.all(
     "SELECT * FROM deals WHERE workspace_id=?",
     wsId,
@@ -826,7 +875,7 @@ export async function schedule(env) {
             );
           }
         }
-    await runReminders(db, env, wsId);
+    await runReminders(db, env, wsId, "ru", false);
     await drain(db, env, wsId);
   }
 }
@@ -1195,7 +1244,15 @@ async function api(req, env) {
       contacts,
       activity,
       accounts: accounts.map((a) => ({ ...a, meta: JSON.parse(a.meta || "{}") })),
-      deals: deals.map((t) => ({ ...t, meta: JSON.parse(t.meta || "{}") })),
+      deals: deals.map((t) => {
+        const meta = JSON.parse(t.meta || "{}");
+        // Hide wholesale cost & markup from non-owner staff
+        if (!owner && meta._plan) {
+          const { cost_cents, markup_cents, ...safePlan } = meta._plan;
+          meta._plan = safePlan;
+        }
+        return { ...t, meta };
+      }),
       payments,
       tasks,
       jobs,
@@ -1429,6 +1486,31 @@ async function api(req, env) {
     );
     check(res.meta.changes, "Deal changed. Refresh first.", 409);
     await runReminders(db, env, wsId, me.locale || "en");
+  } else if (path === "installment/promise") {
+    const dealId = str(d.dealId, 160);
+    const index = integer(d.index, 59, 0);
+    const promiseDay = d.promise_day ? str(d.promise_day, 10) : null;
+    check(!promiseDay || validDate(promiseDay), "Invalid promise date");
+    const promiseNote = str(d.note || "", 160, true);
+    const deal = await db.get(
+      "SELECT * FROM deals WHERE id=? AND workspace_id=?",
+      dealId,
+      wsId,
+    );
+    check(deal, "Deal not found", 404);
+    const meta = JSON.parse(deal.meta || "{}");
+    const plan = meta._plan;
+    check(plan && Array.isArray(plan.schedule) && plan.schedule[index], "Installment not found", 404);
+    plan.schedule[index].promise_day = promiseDay;
+    plan.schedule[index].promise_note = promiseNote;
+    const res = await db.run(
+      "UPDATE deals SET meta=?,version=version+1 WHERE id=? AND workspace_id=? AND version=?",
+      JSON.stringify(meta),
+      dealId,
+      wsId,
+      deal.version,
+    );
+    check(res.meta.changes, "Deal changed. Refresh first.", 409);
   } else if (path === "payment") {
     check(
       validDate(d.day) && d.day <= new Date().toISOString().slice(0, 10),
@@ -1596,7 +1678,7 @@ async function api(req, env) {
             "UPDATE workspaces SET template=?,stages_json=?,fields_json=? WHERE id=?",
             tpl.id,
             JSON.stringify(tpl.stages),
-            JSON.stringify(tpl.fields),
+            JSON.stringify({ ...tpl.fields, _cfg: ws.cfg }),
             wsId,
           ),
         );
@@ -1630,6 +1712,15 @@ async function api(req, env) {
         await runReminders(db, env, wsId, me.locale || "en");
         break;
       }
+      case "workspace/cfg": {
+        const nextCfg = validateCfg({ ...ws.cfg, ...d });
+        await db.run(
+          "UPDATE workspaces SET fields_json=? WHERE id=?",
+          JSON.stringify({ ...ws.fields, _cfg: nextCfg }),
+          wsId,
+        );
+        break;
+      }
       case "workspace/settings": {
         const name = str(d.name, 80);
         const currency = pick(d.currency, CURRENCIES, "Unsupported currency");
@@ -1651,7 +1742,7 @@ async function api(req, env) {
           name,
           currency,
           JSON.stringify(stages),
-          JSON.stringify(fields),
+          JSON.stringify({ ...fields, _cfg: ws.cfg }),
           wsId,
         );
         break;

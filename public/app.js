@@ -201,6 +201,9 @@ function csv(data) {
 let taskFilter = "Open",
   jobFilter = "All",
   payQuery = "",
+  payMode = "actual",
+  schedFilter = "unpaid",
+  profitMode = "cash",
   lpPreset = "installments",
   dragDeal = null,
   authMode = "landing",
@@ -634,7 +637,7 @@ function render() {
     .join(
       "",
     )}<div class="push"></div>${B(expanded ? esc(t("help")) : "", "help", "circle-help", "", t("help")) + nav(7) + B(avatar(), "profile", "", "portrait", t("profile"))}</aside>
-<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
+<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings][page]()}</article></main>`;
   refresh();
@@ -658,17 +661,55 @@ function addMonths(dateStr, m) {
   return dt.toISOString().slice(0, 10);
 }
 
-function buildSchedule(totalCents, downCents, months, firstDue) {
+function wsCfg() {
+  return (
+    db?.workspace?.cfg || {
+      rounding: 0,
+      quiet_enabled: false,
+      quiet_from: 21,
+      quiet_to: 9,
+      off_days: [],
+      requisites: [],
+      withdrawn_cents: 0,
+    }
+  );
+}
+
+function rotateReq(seed = 0) {
+  const list = wsCfg().requisites || [];
+  if (!list.length) return "";
+  return list[Math.abs(seed) % list.length];
+}
+
+function waReminderText(client, n, item, amountStr, date, seed = 0) {
+  const base = t("inst_wa_msg", { client, n, item, amount: amountStr, date });
+  const req = rotateReq(seed);
+  return req ? `${base}\n${t("pay_to_req")} ${req}` : base;
+}
+
+function buildSchedule(totalCents, downCents, months, firstDue, roundStep = 0) {
   const balance = Math.max(0, totalCents - downCents);
-  const base = Math.floor(balance / months);
-  const rem = balance - base * months;
-  return Array.from({ length: months }, (_, i) => ({
-    n: i + 1,
-    due: addMonths(firstDue, i),
-    cents: i === months - 1 ? base + rem : base,
-    paid_cents: 0,
-    paid_day: null,
-  }));
+  const stepCents = roundStep > 0 ? roundStep * 100 : 0;
+  let regular = Math.floor(balance / months);
+  if (stepCents > 0 && months > 1) {
+    regular = Math.ceil(regular / stepCents) * stepCents;
+    if (regular * (months - 1) >= balance) regular = Math.floor(balance / months);
+  }
+  let left = balance;
+  return Array.from({ length: months }, (_, i) => {
+    const isLast = i === months - 1;
+    const cents = isLast ? Math.max(0, left) : Math.min(left, regular);
+    left -= cents;
+    return {
+      n: i + 1,
+      due: addMonths(firstDue, i),
+      cents,
+      paid_cents: 0,
+      paid_day: null,
+      promise_day: null,
+      promise_note: "",
+    };
+  });
 }
 
 function daysBetween(a, b) {
@@ -695,13 +736,15 @@ function installmentStats() {
       balanceCents += rem;
       if (row.due < nowDay) {
         overdueCents += rem;
+        const lateDays = daysBetween(row.due, nowDay);
         overdueRows.push({
           deal,
           account: acc,
           row,
           index,
           remaining: rem,
-          daysLate: daysBetween(row.due, nowDay),
+          daysLate: lateDays,
+          riskScore: rem * lateDays,
         });
       } else if (row.due <= limit30) {
         due30Cents += rem;
@@ -709,7 +752,8 @@ function installmentStats() {
     });
     if (unpaidInDeal > 0) activeCount++;
   }
-  overdueRows.sort((a, b) => b.daysLate - a.daysLate);
+  // Sort by Khyro risk formula: overdue amount × days late
+  overdueRows.sort((a, b) => b.riskScore - a.riskScore);
   return { activeCount, balanceCents, due30Cents, overdueCents, overdueRows };
 }
 
@@ -1203,17 +1247,138 @@ function payTable() {
   );
 }
 
+function profitCard() {
+  if (!owner) return "";
+  const plans = db.deals.filter((d) => d.meta?._plan && d.meta._plan.cost_cents !== undefined);
+  if (!plans.length) return "";
+  const nowDay = today();
+  let cashMarkup = 0,
+    dealsMarkup = 0,
+    schedMarkup = 0,
+    tiedCost = 0;
+  for (const d of plans) {
+    const p = d.meta._plan;
+    const total = p.cost_cents + p.markup_cents;
+    if (total <= 0) continue;
+    const ratio = p.markup_cents / total;
+    dealsMarkup += p.markup_cents;
+    const schedPaid = (p.schedule || []).reduce((s, r) => s + (r.paid_cents || 0), 0);
+    const totalCollected = p.down_cents + schedPaid;
+    cashMarkup += Math.round(totalCollected * ratio);
+    const dueToDate =
+      p.down_cents +
+      (p.schedule || [])
+        .filter((r) => r.due <= nowDay)
+        .reduce((s, r) => s + r.cents, 0);
+    schedMarkup += Math.round(dueToDate * ratio);
+    const unpaid = Math.max(0, total - totalCollected);
+    tiedCost += Math.round(unpaid * (1 - ratio));
+  }
+  const withdrawn = wsCfg().withdrawn_cents || 0;
+  const shownMarkup =
+    profitMode === "deals" ? dealsMarkup : profitMode === "sched" ? schedMarkup : cashMarkup;
+  const withdrawable = Math.max(0, cashMarkup - withdrawn);
+  return card(
+    t("profit_title"),
+    `<div class="profit-grid">
+      <div class="profit-tile hi"><small>${esc(t("profit_withdrawable"))}</small><b>${usd(withdrawable)}</b></div>
+      <div class="profit-tile"><small>${esc(t("profit_earned"))}</small><b>${usd(shownMarkup)}</b></div>
+      <div class="profit-tile"><small>${esc(t("profit_invested"))}</small><b>${usd(tiedCost)}</b></div>
+      <div class="profit-tile"><small>${esc(t("profit_withdrawn"))}</small><b>${usd(withdrawn)}</b></div>
+    </div>`,
+    `<div class="seg">${[
+      ["cash", t("profit_m_cash")],
+      ["deals", t("profit_m_deals")],
+      ["sched", t("profit_m_sched")],
+    ]
+      .map(([id, lbl]) => B(esc(lbl), "profitmode:" + id, "", profitMode === id ? "dark" : ""))
+      .join("")}</div>` + B(esc(t("profit_withdraw_btn")), "withdraw", "credit-card", "mini-act"),
+  );
+}
+
+function scheduleLedger() {
+  const nowDay = today();
+  const in7 = today(-7);
+  const items = [];
+  for (const deal of db.deals) {
+    const plan = deal.meta?._plan;
+    if (!plan?.schedule) continue;
+    const acc = db.accounts.find((a) => a.id === deal.account);
+    plan.schedule.forEach((row, idx) => {
+      const rem = row.cents - (row.paid_cents || 0);
+      const isPaid = rem <= 0;
+      const isLate = !isPaid && row.due < nowDay;
+      const isToday = !isPaid && row.due === nowDay;
+      const is7 = !isPaid && row.due >= nowDay && row.due <= in7;
+      if (schedFilter === "unpaid" && isPaid) return;
+      if (schedFilter === "today" && !isToday) return;
+      if (schedFilter === "late" && !isLate) return;
+      if (schedFilter === "7d" && !is7) return;
+      if (schedFilter === "paid" && !isPaid) return;
+      items.push({ deal, acc, row, idx, rem, isPaid, isLate, isToday });
+    });
+  }
+  items.sort((a, b) => a.row.due.localeCompare(b.row.due));
+  const dIdxOf = (deal) => db.deals.indexOf(deal);
+  const rows = items.map((x, seed) => {
+    const st = x.isPaid
+      ? pill(t("inst_paid_st"), "green")
+      : x.isLate
+        ? pill(t("inst_days_late", { n: daysBetween(x.row.due, nowDay) }), "red")
+        : x.isToday
+          ? pill(t("pay_f_today"), "orange")
+          : x.row.paid_cents > 0
+            ? pill(t("inst_partial_st"), "orange")
+            : pill(t("inst_wait_st"), "blue");
+    const wa = !x.isPaid
+      ? waLink(
+          dealPhone(x.deal, x.acc),
+          waReminderText(x.acc?.name || "", x.row.n, x.deal.name, usd(x.rem), x.row.due, seed),
+        )
+      : "";
+    return [
+      x.row.due,
+      B(esc(x.acc?.name || "—") + "<small>" + esc(x.deal.name) + "</small>", "deal:" + dIdxOf(x.deal), "", "tasklink"),
+      "#" + x.row.n + "/" + x.deal.meta._plan.schedule.length,
+      usd(x.row.cents),
+      usd(x.row.paid_cents || 0),
+      st,
+      !x.isPaid && write
+        ? `<div class="tools">${B(esc(t("inst_accept_pay")), "instpay:" + dIdxOf(x.deal) + ":" + x.idx, "check", "dark mini-act")}${B("", "instmove:" + dIdxOf(x.deal) + ":" + x.idx, "calendar-days", "square mini-act", t("inst_reschedule"))}${wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""}</div>`
+        : esc(x.row.paid_day || ""),
+    ];
+  });
+  return grid([t("col_date"), t("accounts"), "#", t("value"), t("inst_paid"), t("col_status"), ""], rows);
+}
+
 function metrics() {
   const { total, prev, chart } = trend();
+  const hasPlans = db.deals.some((d) => d.meta?._plan?.schedule);
+  const modeTabs = hasPlans
+    ? `<div class="seg">${B(esc(t("pay_tab_actual")), "paymode:actual", "", payMode === "actual" ? "dark" : "")}${B(esc(t("pay_tab_schedule")), "paymode:schedule", "", payMode === "schedule" ? "dark" : "")}</div>`
+    : "";
+  const schedFiltersBar = `<div class="seg">${[
+    ["unpaid", t("pay_f_unpaid")],
+    ["today", t("pay_f_today")],
+    ["late", t("pay_f_late")],
+    ["7d", t("pay_f_7d")],
+    ["paid", t("pay_f_paid")],
+  ]
+    .map(([id, lbl]) => B(esc(lbl), "schedfilter:" + id, "", schedFilter === id ? "dark" : ""))
+    .join("")}</div>`;
   return (
-    `<div class="grid metric">${card(t("daily_payments"), chart, periodSwitch(), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
-    card(
-      t("payment_ledger"),
-      payTable(),
-      '<input class="find payfind" placeholder="' + esc(t("search_payments")) + '" value="' + esc(payQuery) + '">' +
-        control(esc(t("record_payment")), "payment", "plus", "dark"),
-      esc(t("all_time", { amount: usd(db.stats.totalCents) })),
-    )
+    profitCard() +
+    (payMode === "schedule" && hasPlans
+      ? card(t("inst_schedule"), scheduleLedger(), modeTabs + schedFiltersBar)
+      : `<div class="grid metric">${card(t("daily_payments"), chart, periodSwitch(), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
+        card(
+          t("payment_ledger"),
+          payTable(),
+          modeTabs +
+            '<input class="find payfind" placeholder="' + esc(t("search_payments")) + '" value="' + esc(payQuery) + '">' +
+            control(esc(t("record_payment")), "payment", "plus", "dark"),
+          esc(t("all_time", { amount: usd(db.stats.totalCents) })),
+        ))
   );
 }
 
@@ -1274,13 +1439,7 @@ function reminderInfo(j) {
   const rem = row.cents - (row.paid_cents || 0);
   if (rem <= 0) return null;
   const phone = dealPhone(deal, acc);
-  const text = t("inst_wa_msg", {
-    client: acc?.name || "",
-    n: row.n,
-    item: deal.name,
-    amount: usd(rem),
-    date: row.due,
-  });
+  const text = waReminderText(acc?.name || "", row.n, deal.name, usd(rem), row.due, idx);
   return { deal, acc, row, rem, phone, text, wa: waLink(phone, text), late: kind === "late" };
 }
 
@@ -1491,6 +1650,14 @@ function settings() {
    ).join("")}</div>`,
    "",
    esc(t("apply_preset_sub")),
+   "summary",
+ ) : ""}
+ ${owner ? card(
+   t("cfg_title"),
+   `<p>${esc(t("cfg_sub"))}</p><small>${esc(t("calc_rounding"))}: ${wsCfg().rounding ? wsCfg().rounding + " " + esc(db.workspace.currency) : esc(t("calc_round_none"))} · ${esc(t("cfg_reqs"))}: ${wsCfg().requisites.length}${wsCfg().quiet_enabled ? ` · ${wsCfg().quiet_from}:00–${wsCfg().quiet_to}:00 UTC` : ""}</small>` +
+     B(esc(t("manage_setup")), "editcfg", "sliders-horizontal", "dark"),
+   "",
+   "",
    "summary",
  ) : ""}
  ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
@@ -1827,35 +1994,191 @@ function clients(kind = "clients") {
 }
 
 function openDebtors() {
-  const inst = installmentStats();
-  const rows = inst.overdueRows.map((item) => {
-    const phone = dealPhone(item.deal, item.account);
-    const msg = t("inst_wa_msg", {
-      client: item.account?.name || "",
-      n: item.row.n,
-      item: item.deal.name,
-      amount: usd(item.remaining),
-      date: item.row.due,
+  let tab = "all";
+  const nowDay = today();
+  const paint = () => {
+    const inst = installmentStats();
+    const list = inst.overdueRows.filter((x) => {
+      const pd = x.row.promise_day;
+      if (tab === "call") return !pd;
+      if (tab === "promised") return pd && pd >= nowDay;
+      if (tab === "broken") return pd && pd < nowDay;
+      return true;
     });
-    const wa = waLink(phone, msg);
-    return [
-      B(
-        esc(item.account?.name || "—") + "<small>" + esc(item.deal.name) + "</small>",
-        "deal:" + db.deals.indexOf(item.deal),
-        "",
-        "tasklink",
-      ),
-      pill(item.row.due, "red"),
-      pill(t("inst_days_late", { n: item.daysLate }), "red"),
-      usd(item.remaining),
-      `<div class="tools">${
-        wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""
-      }${write ? B(esc(t("inst_accept_pay")), "instpay:" + db.deals.indexOf(item.deal) + ":" + item.index, "check", "dark mini-act") : ""}</div>`,
-    ];
-  });
+    const rows = list.map((item, seed) => {
+      const phone = dealPhone(item.deal, item.account);
+      const wa = waLink(
+        phone,
+        waReminderText(
+          item.account?.name || "",
+          item.row.n,
+          item.deal.name,
+          usd(item.remaining),
+          item.row.due,
+          seed,
+        ),
+      );
+      const dIdx = db.deals.indexOf(item.deal);
+      const pd = item.row.promise_day;
+      const pBadge = pd
+        ? pill(
+            (pd < nowDay ? t("deb_broken") : t("deb_promised")) + " " + pd,
+            pd < nowDay ? "red" : "blue",
+          )
+        : "";
+      return [
+        B(
+          esc(item.account?.name || "—") + "<small>" + esc(item.deal.name) + "</small>",
+          "deal:" + dIdx,
+          "",
+          "tasklink",
+        ),
+        pill(item.row.due, "red") + " " + pBadge,
+        pill(t("inst_days_late", { n: item.daysLate }), "red"),
+        usd(item.remaining),
+        `<div class="tools">${
+          wa ? `<a class="wa-link" href="${esc(wa)}" target="_blank" rel="noreferrer">${esc(t("inst_whatsapp"))}</a>` : ""
+        }${write ? B(esc(t("deb_promise_btn")), "instpromise:" + dIdx + ":" + item.index, "calendar-days", "mini-act") + B(esc(t("inst_accept_pay")), "instpay:" + dIdx + ":" + item.index, "check", "dark mini-act") : ""}</div>`,
+      ];
+    });
+    const body = $("#debList");
+    if (body)
+      body.innerHTML = grid(
+        [t("accounts"), t("col_date"), t("inst_overdue"), t("value"), ""],
+        rows,
+        t("all_clear"),
+      );
+    refresh();
+  };
+  const all = installmentStats().overdueRows;
+  const nCall = all.filter((x) => !x.row.promise_day).length;
+  const nProm = all.filter((x) => x.row.promise_day && x.row.promise_day >= nowDay).length;
+  const nBrk = all.filter((x) => x.row.promise_day && x.row.promise_day < nowDay).length;
   popup(
-    t("inst_debtors") + " · " + usd(inst.overdueCents),
-    grid([t("accounts"), t("col_date"), t("inst_overdue"), t("value"), ""], rows, t("all_clear")),
+    t("inst_debtors") + " · " + usd(installmentStats().overdueCents),
+    `<div class="cli-modal">
+      <div class="seg cli-tabs">
+        <button type="button" data-dt="all" class="dark">${esc(t("deb_all"))} · ${all.length}</button>
+        <button type="button" data-dt="call">${esc(t("deb_call"))} · ${nCall}</button>
+        <button type="button" data-dt="promised">${esc(t("deb_promised"))} · ${nProm}</button>
+        <button type="button" data-dt="broken">${esc(t("deb_broken"))} · ${nBrk}</button>
+      </div>
+      <div id="debList"></div>
+    </div>`,
+  );
+  modal.querySelectorAll("[data-dt]").forEach((btn) => {
+    btn.onclick = () => {
+      tab = btn.dataset.dt;
+      modal.querySelectorAll("[data-dt]").forEach((b) =>
+        b.classList.toggle("dark", b === btn),
+      );
+      paint();
+    };
+  });
+  paint();
+}
+
+function openCalculator() {
+  let cost = 100000,
+    markupPct = 20,
+    downPct = 20,
+    months = 12,
+    roundStep = wsCfg().rounding || 100,
+    clientMode = false;
+  const paint = () => {
+    const costC = Math.round(cost * 100);
+    const markupC = Math.round((costC * markupPct) / 100);
+    const totalC = costC + markupC;
+    const downC = Math.round((totalC * downPct) / 100);
+    const sched = buildSchedule(totalC, downC, months, addMonths(today(), 1), roundStep);
+    const monthlyC = sched[0]?.cents || 0;
+    modal.innerHTML =
+      head(
+        esc(t("calc_btn")),
+        `<button type="button" id="calcToggle" class="${clientMode ? "dark" : ""}">${esc(t("calc_client_mode"))}</button>` +
+          B("", "close", "x", "square", t("close")),
+      ) +
+      `<div class="calc-view ${clientMode ? "calc-client" : ""}">
+        ${clientMode ? `<small>${esc(t("calc_hide_hint"))}</small>` : ""}
+        <div class="inst-grid">
+          <label class="cost-only">${esc(t("inst_cost"))} (${esc(db.workspace.currency)})<input id="cCost" type="number" min="0" step="100" value="${cost}"></label>
+          <label class="cost-only">${esc(t("inst_markup"))} (%)<input id="cMarkup" type="number" min="0" max="200" step="1" value="${markupPct}"><div class="pill-row">${[10, 15, 20, 25, 30].map((v) => `<button type="button" data-mk="${v}" class="${markupPct === v ? "dark" : ""}">${v}%</button>`).join("")}</div></label>
+          <label>${esc(t("inst_down"))} (%)<input id="cDown" type="number" min="0" max="90" step="1" value="${downPct}"><div class="pill-row">${[0, 10, 20, 30, 50].map((v) => `<button type="button" data-dw="${v}" class="${downPct === v ? "dark" : ""}">${v}%</button>`).join("")}</div></label>
+          <label>${esc(t("inst_months"))}<input id="cMo" type="number" min="1" max="60" value="${months}"><div class="pill-row">${[3, 6, 12, 24, 36].map((v) => `<button type="button" data-mo="${v}" class="${months === v ? "dark" : ""}">${v}</button>`).join("")}</div></label>
+          <label class="cost-only">${esc(t("calc_rounding"))}<select id="cRound">${[0, 50, 100, 500].map((v) => `<option value="${v}" ${roundStep === v ? "selected" : ""}>${v ? v + " " + esc(db.workspace.currency) : esc(t("calc_round_none"))}</option>`).join("")}</select></label>
+        </div>
+        <div class="inst-summary">
+          <div><small>${esc(t("inst_total"))}</small><b>${usd(totalC)}</b></div>
+          <div><small>${esc(t("inst_down"))}</small><b>${usd(downC)}</b></div>
+          <div><small>${esc(t("inst_monthly"))}</small><b>${usd(monthlyC)}</b></div>
+        </div>
+        <small>${esc(t("inst_no_penalties"))}</small>
+        <div class="scroll" style="max-height:220px">${grid(["#", t("col_date"), t("value")], sched.map((r) => ["#" + r.n, r.due, usd(r.cents)]))}</div>
+        ${write && db.accounts.length ? `<button type="button" id="cMakeDeal" class="dark">${esc(t("calc_create_deal"))}</button>` : ""}
+      </div>`;
+    if (!modal.open) modal.showModal();
+    refresh();
+    $("#calcToggle").onclick = () => {
+      clientMode = !clientMode;
+      paint();
+    };
+    const bindNum = (id, fn) => {
+      const el = $(id);
+      if (el) el.onchange = () => { fn(Number(el.value || 0)); paint(); };
+    };
+    bindNum("#cCost", (v) => (cost = Math.max(0, v)));
+    bindNum("#cMarkup", (v) => (markupPct = Math.max(0, v)));
+    bindNum("#cDown", (v) => (downPct = Math.max(0, Math.min(90, v))));
+    bindNum("#cMo", (v) => (months = Math.max(1, Math.min(60, Math.round(v)))));
+    bindNum("#cRound", (v) => (roundStep = v));
+    modal.querySelectorAll("[data-mk]").forEach((b) => (b.onclick = () => { markupPct = Number(b.dataset.mk); paint(); }));
+    modal.querySelectorAll("[data-dw]").forEach((b) => (b.onclick = () => { downPct = Number(b.dataset.dw); paint(); }));
+    modal.querySelectorAll("[data-mo]").forEach((b) => (b.onclick = () => { months = Number(b.dataset.mo); paint(); }));
+    const mk = $("#cMakeDeal");
+    if (mk)
+      mk.onclick = () => {
+        modal.close();
+        openDealForm(null, "", "", {
+          cost_cents: costC,
+          markup_cents: markupC,
+          down_cents: downC,
+          months,
+          first_due: addMonths(today(), 1),
+          roundStep,
+        });
+      };
+  };
+  paint();
+}
+
+function openCfgModal() {
+  const c = wsCfg();
+  popup(
+    t("cfg_title"),
+    `<label>${esc(t("calc_rounding"))}<select name="rounding">${[0, 50, 100, 500].map((v) => `<option value="${v}" ${c.rounding === v ? "selected" : ""}>${v ? v + " " + esc(db.workspace.currency) : esc(t("calc_round_none"))}</option>`).join("")}</select></label>
+     <label>${esc(t("cfg_reqs"))}<textarea name="requisites" rows="4" placeholder="Сбер · +7 900 111-22-33&#10;Т-Банк · +7 900 444-55-66">${esc((c.requisites || []).join("\n"))}</textarea></label>
+     <div class="quiet-row">
+       <label class="check-line"><input type="checkbox" name="quiet_enabled" ${c.quiet_enabled ? "checked" : ""}>${esc(t("cfg_quiet"))}</label>
+       <input type="number" name="quiet_from" min="0" max="23" value="${c.quiet_from}"> –
+       <input type="number" name="quiet_to" min="0" max="23" value="${c.quiet_to}">
+     </div>
+     <label>${esc(t("cfg_off_days"))}<div class="dow-row">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label><input type="checkbox" name="dow_${d}" ${c.off_days.includes(d) ? "checked" : ""}>${esc(t("dow_" + d))}</label>`).join("")}</div></label>`,
+    (d) => {
+      const off_days = [0, 1, 2, 3, 4, 5, 6].filter((n) => d["dow_" + n]);
+      const requisites = (d.requisites || "")
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return commit("workspace/cfg", {
+        rounding: Number(d.rounding || 0),
+        requisites,
+        quiet_enabled: !!d.quiet_enabled,
+        quiet_from: Number(d.quiet_from || 21),
+        quiet_to: Number(d.quiet_to || 9),
+        off_days,
+      });
+    },
+    t("cfg_save"),
   );
 }
 
@@ -1911,7 +2234,7 @@ function installmentView(deal) {
           control(esc(t("edit")), "editdeal:" + dIdx, "pencil"),
       )}
       <div class="inst-summary">
-        <div><small>${esc(t("inst_total"))}</small><b>${usd(plan.cost_cents + plan.markup_cents)}</b></div>
+        <div><small>${esc(t("inst_total"))}</small><b>${usd(plan.cost_cents !== undefined ? plan.cost_cents + plan.markup_cents : deal.cents)}</b></div>
         <div><small>${esc(t("inst_down"))}</small><b>${usd(plan.down_cents)}</b></div>
         <div><small>${esc(t("inst_paid"))} / ${esc(t("inst_left"))}</small><b>${usd(paidSched)} / ${usd(left)}</b></div>
       </div>
@@ -1932,11 +2255,15 @@ function printContract(deal) {
     el.className = "contract-print";
     document.body.appendChild(el);
   }
-  const total = plan.cost_cents + plan.markup_cents;
+  const total = plan.cost_cents !== undefined ? plan.cost_cents + plan.markup_cents : deal.cents;
+  const priceLine =
+    plan.cost_cents !== undefined
+      ? `<b>${esc(t("inst_cost"))}:</b> ${usd(plan.cost_cents)} · <b>${esc(t("inst_markup"))}:</b> ${usd(plan.markup_cents)} · `
+      : "";
   el.innerHTML = `<h2>${esc(t("inst_contract_title"))} · ${esc(deal.name)}</h2>
     <p><b>${esc(t("inst_seller"))}:</b> ${esc(db.workspace.name)} &nbsp; | &nbsp; <b>${esc(t("inst_buyer"))}:</b> ${esc(acc?.name || "—")}</p>
     ${plan.guarantor ? `<p><b>${esc(t("inst_guarantor"))}:</b> ${esc(plan.guarantor)} ${esc(plan.guarantor_phone || "")}</p>` : ""}
-    <p><b>${esc(t("inst_cost"))}:</b> ${usd(plan.cost_cents)} · <b>${esc(t("inst_markup"))}:</b> ${usd(plan.markup_cents)} · <b>${esc(t("inst_total"))}:</b> ${usd(total)} · <b>${esc(t("inst_down"))}:</b> ${usd(plan.down_cents)} · <b>${esc(t("inst_remainder"))}:</b> ${usd(total - plan.down_cents)}</p>
+    <p>${priceLine}<b>${esc(t("inst_total"))}:</b> ${usd(total)} · <b>${esc(t("inst_down"))}:</b> ${usd(plan.down_cents)} · <b>${esc(t("inst_remainder"))}:</b> ${usd(total - plan.down_cents)}</p>
     <p>${esc(t("inst_no_penalties"))}</p>
     <table><thead><tr><th>#</th><th>${esc(t("col_date"))}</th><th>${esc(t("value"))}</th><th>${esc(t("inst_paid"))}</th></tr></thead>
     <tbody>${plan.schedule.map((r) => `<tr><td>${r.n}</td><td>${r.due}</td><td>${usd(r.cents)}</td><td>${usd(r.paid_cents || 0)}</td></tr>`).join("")}</tbody></table>
@@ -1946,14 +2273,25 @@ function printContract(deal) {
   setTimeout(() => document.body.classList.remove("printing-contract"), 400);
 }
 
-function openDealForm(dItem, defaultStage = "", defaultAccount = "") {
+function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = null) {
   const existingPlan = dItem?.meta?._plan || null;
-  const showCalc = isInstallmentMode() || !!existingPlan;
-  const costVal = existingPlan ? existingPlan.cost_cents / 100 : dItem ? dItem.cents / 100 : "";
-  const markupVal = existingPlan ? existingPlan.markup_cents / 100 : 0;
-  const downVal = existingPlan ? existingPlan.down_cents / 100 : 0;
-  const monthsVal = existingPlan ? existingPlan.months : 6;
-  const firstDueVal = existingPlan?.first_due || addMonths(today(), 1);
+  const showCalc = isInstallmentMode() || !!existingPlan || !!preset;
+  const costVal = preset
+    ? preset.cost_cents / 100
+    : existingPlan?.cost_cents !== undefined
+      ? existingPlan.cost_cents / 100
+      : dItem
+        ? dItem.cents / 100
+        : "";
+  const markupVal = preset
+    ? preset.markup_cents / 100
+    : existingPlan?.markup_cents !== undefined
+      ? existingPlan.markup_cents / 100
+      : 0;
+  const downVal = preset ? preset.down_cents / 100 : existingPlan ? existingPlan.down_cents / 100 : 0;
+  const monthsVal = preset ? preset.months : existingPlan ? existingPlan.months : 6;
+  const firstDueVal = preset?.first_due || existingPlan?.first_due || addMonths(today(), 1);
+  const roundStep = preset?.roundStep ?? wsCfg().rounding ?? 0;
   const calcHtml = showCalc
     ? `<div class="inst-box">
         <label class="check-line"><input type="checkbox" name="_use_plan" ${existingPlan || isInstallmentMode() ? "checked" : ""}>${esc(t("inst_enable"))}</label>
@@ -2027,7 +2365,9 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "") {
           first_due: firstDue,
           guarantor: form.elements._guarantor.value.trim(),
           guarantor_phone: form.elements._guarantor_phone.value.trim(),
-          schedule: reuse ? existingPlan.schedule : buildSchedule(cents, downC, months, firstDue),
+          schedule: reuse
+            ? existingPlan.schedule
+            : buildSchedule(cents, downC, months, firstDue, roundStep),
         };
       }
       return commit("deal", {
@@ -2405,6 +2745,47 @@ async function action(key) {
       });
     case "debtors":
       return openDebtors();
+    case "opencalc":
+      return openCalculator();
+    case "editcfg":
+      return openCfgModal();
+    case "paymode":
+      payMode = s;
+      break;
+    case "schedfilter":
+      schedFilter = s;
+      break;
+    case "profitmode":
+      profitMode = s;
+      break;
+    case "withdraw":
+      return popup(
+        t("profit_withdraw_btn"),
+        field(db.workspace.currency, "value", "", "number", 'min="0.01" step="0.01"'),
+        (d) =>
+          commit("workspace/cfg", {
+            withdrawn_cents:
+              (wsCfg().withdrawn_cents || 0) + Math.round(Number(d.value || 0) * 100),
+          }),
+      );
+    case "instpromise": {
+      const [, ds, rs] = key.split(":");
+      const deal = db.deals[Number(ds)];
+      const idx = Number(rs);
+      const row = deal?.meta?._plan?.schedule?.[idx];
+      if (!row) return;
+      return popup(
+        t("deb_promise_title") + " · #" + row.n,
+        `<label>${esc(t("deb_promise_date"))}<input type="date" name="promise_day" value="${esc(row.promise_day || today(-3))}"></label>` +
+          `<label>${esc(t("deb_promise_note"))}<input name="note" maxlength="160" value="${esc(row.promise_note || "")}"></label>`,
+        (d) =>
+          commit(
+            "installment/promise",
+            { dealId: deal.id, index: idx, promise_day: d.promise_day || null, note: d.note },
+            () => openDebtors(),
+          ),
+      );
+    }
     case "printcontract":
       return printContract(db.deals[i]);
     case "instpay": {

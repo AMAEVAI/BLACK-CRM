@@ -585,3 +585,81 @@ test("Synchronous reminders: PaymentSoon, PaymentOverdue, idempotency & urgent t
   sa = await a("state");
   assert.equal(sa.jobs.find((j) => j.id === remJob.id).status, "Done");
 });
+
+test("Khyro parity: promises, requisites/quiet cfg, RBAC cost hiding & withdrawals", async (t) => {
+  const { browser, signup } = await setup(t);
+  const { api: owner } = await signup({
+    email: "khyro@biz.test",
+    workspaceName: "Khyro Parity",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+  const inv = await owner("invite", { email: "mgr@biz.test", role: "Editor" });
+  const mgr = browser();
+  await mgr("invite/accept", {
+    token: inv.token,
+    name: "Manager",
+    password: "managerpass123",
+  });
+
+  // Editor cannot change workspace cfg (requisites / quiet hours / withdrawals)
+  await mgr("workspace/cfg", { rounding: 100 }, 403);
+  await owner("workspace/cfg", {
+    rounding: 100,
+    requisites: ["Сбер +79001112233", "Т-Банк +79004445566"],
+    quiet_enabled: true,
+    quiet_from: 21,
+    quiet_to: 9,
+    off_days: [5],
+    withdrawn_cents: 500000,
+  });
+
+  await owner("account", { name: "Rustam", health: 75 });
+  const acc = (await owner("state")).accounts[0];
+  const today = new Date().toISOString().slice(0, 10);
+  await owner("deal", {
+    account: acc.id,
+    name: "Laptop",
+    cents: 12000000,
+    stage: "active",
+    close_day: today,
+    meta: {
+      _plan: {
+        cost_cents: 10000000,
+        markup_cents: 2000000,
+        down_cents: 2000000,
+        months: 2,
+        first_due: "2026-12-01",
+        schedule: [
+          { n: 1, due: "2026-12-01", cents: 5000000, paid_cents: 0 },
+          { n: 2, due: "2027-01-01", cents: 5000000, paid_cents: 0 },
+        ],
+      },
+    },
+  });
+
+  // Owner sees wholesale cost & markup; Editor NEVER sees them
+  const oDeal = (await owner("state")).deals[0];
+  const mDeal = (await mgr("state")).deals[0];
+  assert.equal(oDeal.meta._plan.cost_cents, 10000000);
+  assert.equal(oDeal.meta._plan.markup_cents, 2000000);
+  assert.equal(mDeal.meta._plan.cost_cents, undefined);
+  assert.equal(mDeal.meta._plan.markup_cents, undefined);
+
+  // Manager records payment promise
+  await mgr("installment/promise", {
+    dealId: mDeal.id,
+    index: 0,
+    promise_day: "2027-01-10",
+    note: "Will pay after salary",
+  });
+  const after = (await owner("state")).deals[0];
+  assert.equal(after.meta._plan.schedule[0].promise_day, "2027-01-10");
+  assert.equal(after.meta._plan.schedule[0].promise_note, "Will pay after salary");
+  const ws = (await owner("state")).workspace;
+  assert.equal(ws.cfg.rounding, 100);
+  assert.equal(ws.cfg.requisites.length, 2);
+  assert.deepEqual(ws.cfg.off_days, [5]);
+  assert.equal(ws.cfg.withdrawn_cents, 500000);
+});
