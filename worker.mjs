@@ -1566,38 +1566,68 @@ async function api(req, env) {
       case "workspace/template": {
         const tplId = pick(d.template, TEMPLATE_IDS);
         const tpl = getTemplate(tplId, me.locale || "en");
-        const dealRows = await db.all(
-          "SELECT DISTINCT stage FROM deals WHERE workspace_id=?",
-          wsId,
-        );
-        let stages = ws.stages;
-        if (dealRows.length === 0) {
-          stages = tpl.stages;
-        } else {
-          const have = new Set(stages.map((s) => s.id));
-          stages = [...stages];
-          for (const st of tpl.stages) {
-            if (!have.has(st.id) && stages.length < 12) stages.push(st);
-          }
-        }
-        const fields = {
-          account: [...ws.fields.account],
-          deal: [...ws.fields.deal],
+        const oldKindById = new Map(ws.stages.map((s) => [s.id, s.kind]));
+        const newIds = new Set(tpl.stages.map((s) => s.id));
+        const fallback = {
+          open: tpl.stages.find((s) => s.kind === "open").id,
+          won: tpl.stages.find((s) => s.kind === "won").id,
+          lost: tpl.stages.find((s) => s.kind === "lost").id,
         };
-        for (const entity of ["account", "deal"]) {
-          const have = new Set(fields[entity].map((f) => f.key));
-          for (const f of tpl.fields[entity]) {
-            if (!have.has(f.key) && fields[entity].length < 15)
-              fields[entity].push(f);
-          }
-        }
-        await db.run(
-          "UPDATE workspaces SET template=?,stages_json=?,fields_json=? WHERE id=?",
-          tpl.id,
-          JSON.stringify(stages),
-          JSON.stringify(fields),
+        const dealRows = await db.all(
+          "SELECT id,stage FROM deals WHERE workspace_id=?",
           wsId,
         );
+        const stmts = [];
+        for (const dr of dealRows) {
+          if (!newIds.has(dr.stage)) {
+            const mapped = fallback[oldKindById.get(dr.stage) || "open"] || fallback.open;
+            stmts.push(
+              db.stmt(
+                "UPDATE deals SET stage=?,version=version+1 WHERE id=? AND workspace_id=?",
+                mapped,
+                dr.id,
+                wsId,
+              ),
+            );
+          }
+        }
+        stmts.push(
+          db.stmt(
+            "UPDATE workspaces SET template=?,stages_json=?,fields_json=? WHERE id=?",
+            tpl.id,
+            JSON.stringify(tpl.stages),
+            JSON.stringify(tpl.fields),
+            wsId,
+          ),
+        );
+        const existingRules = await db.all(
+          "SELECT event,threshold,action FROM rules WHERE workspace_id=?",
+          wsId,
+        );
+        for (const r of tpl.rules) {
+          const dup = existingRules.some(
+            (er) =>
+              er.event === r.event &&
+              er.threshold === r.threshold &&
+              er.action === r.action,
+          );
+          if (!dup) {
+            stmts.push(
+              db.stmt(
+                "INSERT INTO rules(id,workspace_id,name,event,threshold,action,review,active) VALUES(?,?,?,?,?,?,?,1)",
+                uid(),
+                wsId,
+                r.name,
+                r.event,
+                r.threshold,
+                r.action,
+                r.review,
+              ),
+            );
+          }
+        }
+        await db.batch(stmts);
+        await runReminders(db, env, wsId, me.locale || "en");
         break;
       }
       case "workspace/settings": {

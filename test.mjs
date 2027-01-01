@@ -393,13 +393,16 @@ test("Universal presets, recipes, built-in assistant and deleting reports/jobs/c
     close_day: "2027-02-01",
     meta: { parts_ordered: true },
   });
-  // Switch preset safely: keeps existing deal stage and merges new fields
+  // Switch preset cleanly: replaces stages & fields, safely maps existing deals to matching stage kind
   await api("workspace/template", { template: "installments" });
   s = await api("state");
   assert.equal(s.workspace.template, "installments");
-  assert.ok(s.workspace.stages.some((st) => st.id === "diagnostics"));
+  assert.ok(!s.workspace.stages.some((st) => st.id === "diagnostics"));
+  assert.ok(s.workspace.stages.some((st) => st.id === "active"));
   assert.ok(s.workspace.fields.account.some((f) => f.key === "guarantor"));
+  assert.ok(!s.workspace.fields.account.some((f) => f.key === "plate"));
   assert.equal(s.deals.length, 1);
+  assert.equal(s.deals[0].stage, "lead");
 
   // Built-in assistant answers without external Workers AI
   await api("ask", { q: "Кто в зоне риска?" });

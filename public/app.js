@@ -51,7 +51,46 @@ const LP_TEMPLATES = [
   "saas",
 ];
 
-const pageName = (i) => t("nav_" + i);
+const TEMPLATE_UI = {
+  installments: {
+    ru: { nav1: "Рассрочки", board: "Договоры рассрочки", newDeal: "Оформить рассрочку", newClient: "Добавить клиента", clients: "Клиенты", dealPh: "Например: iPhone 16 Pro · 12 мес." },
+    en: { nav1: "Installments", board: "Installment contracts", newDeal: "New contract", newClient: "Add client", clients: "Clients", dealPh: "e.g. iPhone 16 Pro · 12 mo" },
+  },
+  fashion: {
+    ru: { nav1: "Заказы", board: "Воронка заказов", newDeal: "Новый заказ", newClient: "Добавить покупателя", clients: "Покупатели", dealPh: "Например: Пальто шерсть S · СДЭК" },
+    en: { nav1: "Orders", board: "Order board", newDeal: "New order", newClient: "Add buyer", clients: "Buyers", dealPh: "e.g. Wool Coat S · Express" },
+  },
+  auto_sales: {
+    ru: { nav1: "Авто и сделки", board: "Продажи автомобилей", newDeal: "Добавить авто-сделку", newClient: "Добавить покупателя", clients: "Покупатели", dealPh: "Например: Toyota Camry 2021" },
+    en: { nav1: "Vehicles", board: "Vehicle sales pipeline", newDeal: "New vehicle deal", newClient: "Add buyer", clients: "Buyers", dealPh: "e.g. Toyota Camry 2021" },
+  },
+  auto_service: {
+    ru: { nav1: "Заказ-наряды", board: "Посты и ремонт", newDeal: "Новый заказ-наряд", newClient: "Добавить автовладельца", clients: "Автовладельцы", dealPh: "Например: Audi Q7 · ТО + тормоза" },
+    en: { nav1: "Repair orders", board: "Service bays", newDeal: "New repair order", newClient: "Add owner", clients: "Car owners", dealPh: "e.g. Audi Q7 · Service + brakes" },
+  },
+  agency: {
+    ru: { nav1: "Проекты", board: "Воронка проектов", newDeal: "Новый проект", newClient: "Добавить клиента", clients: "Клиенты", dealPh: "Например: Редизайн сайта" },
+    en: { nav1: "Projects", board: "Project pipeline", newDeal: "New project", newClient: "Add client", clients: "Clients", dealPh: "e.g. Website redesign" },
+  },
+  saas: {
+    ru: { nav1: "Воронка", board: "B2B-воронка", newDeal: "Новая сделка", newClient: "Добавить аккаунт", clients: "Аккаунты", dealPh: "Например: Pro · 25 мест" },
+    en: { nav1: "Pipeline", board: "Sales pipeline", newDeal: "New deal", newClient: "Add account", clients: "Accounts", dealPh: "e.g. Pro · 25 seats" },
+  },
+  ecommerce: {
+    ru: { nav1: "Заказы", board: "Заказы магазина", newDeal: "Новый заказ", newClient: "Добавить покупателя", clients: "Покупатели", dealPh: "Например: Заказ #1042" },
+    en: { nav1: "Orders", board: "Store orders", newDeal: "New order", newClient: "Add buyer", clients: "Buyers", dealPh: "e.g. Order #1042" },
+  },
+  blank: {
+    ru: { nav1: "Сделки и задачи", board: "Воронка сделок", newDeal: "Добавить сделку", newClient: "Добавить клиента", clients: "Клиенты", dealPh: "Название сделки" },
+    en: { nav1: "Deals & Tasks", board: "Sales pipeline", newDeal: "Add deal", newClient: "Add client", clients: "Clients", dealPh: "Deal name" },
+  },
+};
+const tu = (k) => {
+  const tpl = db?.workspace?.template || "blank";
+  const lang = I18N.get() === "ru" ? "ru" : "en";
+  return TEMPLATE_UI[tpl]?.[lang]?.[k] || TEMPLATE_UI.blank[lang][k];
+};
+const pageName = (i) => (i === 1 && db ? tu("nav1") : t("nav_" + i));
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -555,14 +594,14 @@ function render() {
       page === i ? "active" : "",
       pageName(i),
     );
-  const add = control(esc(t("new_account")), "account", "plus", "dark"),
+  const add = control(esc(tu("newClient")), "account", "plus", "dark"),
     pay = control(esc(t("record_payment")), "payment", "credit-card", "dark"),
     generate = control(esc(t("generate_report")), "generate", "file-plus", "dark");
   const actions = [
     add +
-      B(esc(t("accounts")), "clients", "users") +
+      B(esc(tu("clients")), "clients", "users") +
       B(esc(t("days_n", { n: days })), "range", "calendar-days"),
-    control(esc(t("new_deal")), "deal", "briefcase-business", "dark") +
+    control(esc(tu("newDeal")), "deal", "briefcase-business", "dark") +
       control(esc(t("new_task")), "task", "plus") +
       B(esc(t("export")), "csv", "download"),
     pay +
@@ -898,38 +937,60 @@ function brief() {
     .filter((d) => openIds.has(d.stage))
     .reduce((sum, d) => sum + d.cents, 0);
   const inst = installmentStats();
-  const topKpis = isInstallmentMode()
-    ? [
-        [t("inst_overdue"), usd(inst.overdueCents), "debtors", inst.overdueRows.length + "", "triangle-alert"],
-        [t("inst_due_30"), usd(inst.due30Cents), "go:1", t("days_n", { n: 30 }), "calendar-clock"],
-        [t("inst_portfolio"), usd(inst.balanceCents), "go:1", inst.activeCount + " " + t("deals").toLowerCase(), "briefcase-business"],
-        [t("net_payments"), usd(tr.total), "go:2", t("days_n", { n: days }), "circle-dollar-sign"],
-      ]
-    : [
-        [
-          t("net_payments"),
-          usd(tr.total),
-          "go:2",
-          tr.prev
-            ? (tr.total >= tr.prev ? "+" : "") +
-              ((tr.total / tr.prev - 1) * 100).toFixed(1) +
-              "%"
-            : t("days_n", { n: days }),
-          "circle-dollar-sign",
-        ],
-        [t("active_accounts"), num(s.accounts), "clients", t("all"), "users"],
-        [t("open_pipeline"), usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + "", "briefcase-business"],
-        [
-          t("open_tasks"),
-          s.openTasks,
-          "go:1",
-          db.tasks.filter(overdue).length + " " + t("late"),
-          "check-square",
-        ],
-      ];
+  const tplId = db?.workspace?.template || "blank";
+  const ru = I18N.get() === "ru";
+  let topKpis;
+  if (tplId === "installments") {
+    topKpis = [
+      [t("inst_overdue"), usd(inst.overdueCents), "debtors", inst.overdueRows.length + "", "triangle-alert"],
+      [t("inst_due_30"), usd(inst.due30Cents), "go:1", t("days_n", { n: 30 }), "calendar-clock"],
+      [t("inst_portfolio"), usd(inst.balanceCents), "go:1", inst.activeCount + " " + tu("nav1").toLowerCase(), "briefcase-business"],
+      [t("net_payments"), usd(tr.total), "go:2", t("days_n", { n: days }), "circle-dollar-sign"],
+    ];
+  } else if (tplId === "fashion") {
+    const vips = db.accounts.filter((a) => a.meta?.vip === true).length;
+    topKpis = [
+      [t("net_payments"), usd(tr.total), "go:2", t("days_n", { n: days }), "circle-dollar-sign"],
+      [tu("clients"), num(s.accounts), "clients", t("all"), "users"],
+      [ru ? "Заказы в работе" : "Open orders", usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + "", "briefcase-business"],
+      [ru ? "Постоянные" : "Repeat buyers", num(vips), "clients", "VIP", "check-square"],
+    ];
+  } else if (tplId === "auto_service") {
+    const readyId = stagesList().find((st) => st.id === "ready")?.id;
+    const readyN = readyId ? db.deals.filter((d) => d.stage === readyId).length : 0;
+    topKpis = [
+      [t("net_payments"), usd(tr.total), "go:2", t("days_n", { n: days }), "circle-dollar-sign"],
+      [ru ? "Авто в базе" : "Vehicles", num(s.accounts), "clients", t("all"), "users"],
+      [ru ? "В ремонте" : "In bay", db.deals.filter((d) => openIds.has(d.stage)).length, "go:1", usd(pipeSum), "briefcase-business"],
+      [ru ? "Готово к выдаче" : "Ready pickup", readyN, "go:1", ru ? "выдача" : "ready", "check-square"],
+    ];
+  } else {
+    topKpis = [
+      [
+        t("net_payments"),
+        usd(tr.total),
+        "go:2",
+        tr.prev
+          ? (tr.total >= tr.prev ? "+" : "") +
+            ((tr.total / tr.prev - 1) * 100).toFixed(1) +
+            "%"
+          : t("days_n", { n: days }),
+        "circle-dollar-sign",
+      ],
+      [tu("clients"), num(s.accounts), "clients", t("all"), "users"],
+      [ru ? tu("nav1") : t("open_pipeline"), usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + "", "briefcase-business"],
+      [
+        t("open_tasks"),
+        s.openTasks,
+        "go:1",
+        db.tasks.filter(overdue).length + " " + t("late"),
+        "check-square",
+      ],
+    ];
+  }
   return (
     (write
-      ? `<div class="quick-bar">${B(esc(t("new_account")), "account", "user-plus", "dark")}${B(esc(t("new_deal")), "deal", "briefcase-business")}${B(esc(t("record_payment")), "payment", "credit-card")}${B(esc(t("new_task")), "task", "check-square")}${isInstallmentMode() ? B(esc(t("inst_debtors")), "debtors", "calendar-clock") : ""}${owner ? B(esc(t("new_workflow")), "go:5", "workflow") : ""}</div>`
+      ? `<div class="quick-bar">${B(esc(tu("newClient")), "account", "user-plus", "dark")}${B(esc(tu("newDeal")), "deal", "briefcase-business")}${B(esc(t("record_payment")), "payment", "credit-card")}${B(esc(t("new_task")), "task", "check-square")}${isInstallmentMode() ? B(esc(t("inst_debtors")), "debtors", "calendar-clock") : ""}${owner ? B(esc(t("new_workflow")), "go:5", "workflow") : ""}</div>`
       : "") +
     kpis(topKpis) +
     `<div class="grid">
@@ -1047,7 +1108,7 @@ function pipeline() {
     })
     .join("");
   return card(
-    t("sales_pipeline"),
+    tu("board"),
     '<div class="board">' + board + "</div>",
     (owner ? B(esc(t("manage_setup")), "bizsetup", "sliders-horizontal") : "") +
       B(esc(t("export")), "dealCSV", "download"),
@@ -1842,8 +1903,8 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "") {
     : "";
 
   popup(
-    dItem ? t("edit_deal") : t("new_deal"),
-    field(t("opportunity"), "name", dItem?.name) +
+    dItem ? t("edit_deal") : tu("newDeal"),
+    field(t("opportunity"), "name", dItem?.name, "text", `placeholder="${esc(tu("dealPh"))}"`) +
       select(
         t("accounts"),
         "account",
@@ -2040,13 +2101,41 @@ async function action(key) {
     }
     case "bizsetup":
       return openBusinessSetup();
-    case "applytpl":
-      return confirmAction(
-        t("apply_preset"),
-        t("preset_confirm", { name: t("tpl_" + s) }),
-        "workspace/template",
-        { template: s },
+    case "applytpl": {
+      const ru = I18N.get() === "ru";
+      const preview = {
+        installments: ru
+          ? "Этапы: Заявка → Проверка → Одобрено → Выплачивает → Закрыта / Отказ. Поля: телефон, поручитель, город, товар, взнос, срок, следующий платёж."
+          : "Stages: Application → Verification → Approved → Paying → Paid off / Defaulted. Fields: phone, guarantor, city, item, down payment, term, next due.",
+        fashion: ru
+          ? "Этапы: Запрос → Подтверждён → Сборка / доставка → Выкуплен / Возврат. Поля: канал, размер/тип, город, постоянный, товар/артикул, доставка."
+          : "Stages: Inquiry → Confirmed → Packing → Delivered / Return. Fields: channel, size/skin type, city, repeat buyer, SKU, delivery.",
+        auto_sales: ru
+          ? "Этапы: Заявка → Осмотр / тест-драйв → Задаток / торг → Продано / Отказ. Поля: телефон, бюджет, тип оплаты, марка и модель, год, VIN, пробег."
+          : "Stages: Lead → Viewing → Deposit → Sold / Lost. Fields: phone, budget, payment type, make & model, year, VIN, mileage.",
+        auto_service: ru
+          ? "Этапы: Запись → Диагностика → В работе → Готово → Выдано / Отмена. Поля: телефон, авто, госномер/VIN, работы, пробег, следующее ТО, запчасти."
+          : "Stages: Booked → Diagnostics → In repair → Ready → Handed over / Cancelled. Fields: phone, vehicle, plate/VIN, work, mileage, next service, parts.",
+        agency: ru
+          ? "Этапы: Лид → Бриф → КП → Договор → Успех / Отказ. Поля: ниша, сайт, формат, услуга."
+          : "Stages: Lead → Discovery → Proposal → Contract → Won / Lost. Fields: industry, website, format, service.",
+        saas: ru
+          ? "Этапы: Лид → Демо → Триал → Согласование → Успех / Отказ. Поля: тариф, места, сайт, оплата."
+          : "Stages: Lead → Demo → Trial → Negotiation → Won / Lost. Fields: plan interest, seats, website, billing.",
+        ecommerce: ru
+          ? "Этапы: Новый → Квалифицирован → Счёт → Оплачен / Отказ. Поля: канал, город, объём заказов, доставка."
+          : "Stages: New → Qualified → Quote → Paid / Lost. Fields: channel, city, order volume, delivery.",
+        blank: ru
+          ? "Этапы: Лид → Квалифицирован → Предложение → Успех / Отказ. Без лишних полей."
+          : "Stages: Lead → Qualified → Proposal → Won / Lost. No extra fields.",
+      }[s];
+      return popup(
+        t("tpl_" + s),
+        `<p>${esc(preview)}</p><small>${ru ? "Все клиенты и оплаты сохранятся. Существующие сделки автоматически перенесутся на подходящие этапы." : "All clients and payments stay safe. Existing deals map automatically to matching stages."}</small>`,
+        () => commit("workspace/template", { template: s }, () => go(1)),
+        t("apply_btn"),
       );
+    }
     case "recipe": {
       const rc = (db.recipes || [])[i];
       if (!rc) return;
