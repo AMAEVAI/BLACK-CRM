@@ -3791,3 +3791,140 @@ dialog.builder-dlg {
     flex-direction: column-reverse;
   }
 }
+
+/* Russian Auth: phone/OTP, OAuth (Yandex ID / VK ID) & 152-FZ */
+.auth-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  font-size: 11.5px;
+  color: #828a99;
+}
+.auth-sep::before,
+.auth-sep::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #e6e8ef;
+}
+.auth-oauth {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.oauth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid #e2e5ed;
+  background: #ffffff;
+  color: #14171f;
+  cursor: pointer;
+}
+.oauth-btn em {
+  font-style: normal;
+  font-size: 10px;
+  color: #828a99;
+  background: #f2f4f8;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+.oa-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+}
+.oauth-ya .oa-badge {
+  background: #fc3f1d;
+}
+.oauth-vk .oa-badge {
+  background: #0077ff;
+}
+.auth-ch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 3px;
+  background: #f2f4f8;
+  border-radius: 11px;
+}
+.auth-ch button {
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  color: #5b6270;
+  cursor: pointer;
+  box-shadow: none;
+}
+.auth-ch button.active {
+  background: #ffffff;
+  color: #14171f;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+.auth-hint {
+  display: block;
+  padding: 8px 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  color: #92400e;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.auth-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #5b6270;
+  text-align: left;
+}
+.auth-consent input {
+  width: auto !important;
+  margin: 2px 0 0 !important;
+  flex-shrink: 0;
+}
+.link-btn {
+  display: inline !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #1d4ed8 !important;
+  text-decoration: underline;
+  font-size: inherit !important;
+  min-height: 0 !important;
+  cursor: pointer;
+}
+.auth-legal-foot {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: #828a99;
+  text-align: center;
+}
+.legal-txt {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #374151;
+}
+.legal-txt p {
+  margin: 0;
+}

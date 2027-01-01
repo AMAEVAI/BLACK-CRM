@@ -94,6 +94,66 @@ function emailStr(v) {
   return e;
 }
 
+function normalizeRuPhone(v) {
+  const raw = String(v ?? "").trim();
+  if (!raw || raw.includes("@")) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 11 && (digits[0] === "7" || digits[0] === "8"))
+    return "+7" + digits.slice(1);
+  if (digits.length === 10 && digits[0] === "9") return "+7" + digits;
+  return null;
+}
+
+function authIdStr(v) {
+  const phone = normalizeRuPhone(v);
+  if (phone) return "phone:" + phone;
+  return emailStr(v);
+}
+
+const authProviders = (env) => ({
+  sms: Boolean(env.SMSRU_API_KEY),
+  telegram: Boolean(env.TELEGRAM_GATEWAY_TOKEN),
+  yandex: Boolean(env.YANDEX_CLIENT_ID && env.YANDEX_CLIENT_SECRET),
+  vk: Boolean(env.VK_CLIENT_ID && env.VK_CLIENT_SECRET),
+});
+
+function randomOtp() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(buf[0] % 1000000).padStart(6, "0");
+}
+
+function b64url(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+async function pkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier),
+  );
+  return b64url(new Uint8Array(digest));
+}
+
+function getCookie(req, name) {
+  return (
+    req.headers
+      .get("Cookie")
+      ?.split(/;\s*/)
+      .find((x) => x.startsWith(name + "="))
+      ?.slice(name.length + 1) || ""
+  );
+}
+
+function redirectRes(to, extraCookies = []) {
+  const headers = new Headers({ Location: to });
+  for (const c of extraCookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 302, headers });
+}
+
 function passwordStr(v) {
   check(
     typeof v === "string" && v.length >= 8 && v.length <= 128,
@@ -942,18 +1002,21 @@ async function api(req, env) {
     check(d && typeof d === "object" && !Array.isArray(d));
   } else {
     check(
-      ["state", "invite/info"].includes(path),
+      [
+        "state",
+        "invite/info",
+        "auth/providers",
+        "auth/oauth/yandex",
+        "auth/oauth/yandex/callback",
+        "auth/oauth/vk",
+        "auth/oauth/vk/callback",
+      ].includes(path),
       "Method not allowed",
       405,
     );
   }
 
-  const rawToken =
-    req.headers
-      .get("Cookie")
-      ?.split(/;\s*/)
-      .find((x) => x.startsWith(cookie + "="))
-      ?.slice(cookie.length + 1) || "";
+  const rawToken = getCookie(req, cookie);
   const sessionHash = rawToken ? await sha256(rawToken) : "";
   const cookieHeader = (token, age) => ({
     "Set-Cookie":
@@ -964,6 +1027,169 @@ async function api(req, env) {
       age +
       (secure ? "; Secure" : ""),
   });
+
+  if (!demo && path === "auth/providers") {
+    return json(authProviders(env));
+  }
+
+  if (!demo && (path === "auth/oauth/yandex" || path === "auth/oauth/vk")) {
+    const provider = path.endsWith("yandex") ? "yandex" : "vk";
+    const providers = authProviders(env);
+    if (!providers[provider]) {
+      return redirectRes("/?auth_error=" + provider + "_unconfigured");
+    }
+    const stToken = randomToken();
+    const stateCookie = `oauth_state=${stToken}; Path=/api/auth/oauth/${provider}/callback; HttpOnly; SameSite=Lax; Max-Age=600${secure ? "; Secure" : ""}`;
+    const callback = `${url.origin}/api/auth/oauth/${provider}/callback`;
+    if (provider === "yandex") {
+      const authUrl = new URL("https://oauth.yandex.ru/authorize");
+      authUrl.searchParams.set("response_type", "code");
+      authUrl.searchParams.set("client_id", env.YANDEX_CLIENT_ID);
+      authUrl.searchParams.set("redirect_uri", callback);
+      authUrl.searchParams.set("state", stToken);
+      return redirectRes(authUrl.toString(), [stateCookie]);
+    }
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = await pkceChallenge(verifier);
+    const pkceCookie = `oauth_pkce=${verifier}; Path=/api/auth/oauth/vk/callback; HttpOnly; SameSite=Lax; Max-Age=600${secure ? "; Secure" : ""}`;
+    const authUrl = new URL("https://id.vk.com/authorize");
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", env.VK_CLIENT_ID);
+    authUrl.searchParams.set("redirect_uri", callback);
+    authUrl.searchParams.set("state", stToken);
+    authUrl.searchParams.set("code_challenge", challenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    authUrl.searchParams.set("scope", "email");
+    return redirectRes(authUrl.toString(), [stateCookie, pkceCookie]);
+  }
+
+  if (
+    !demo &&
+    (path === "auth/oauth/yandex/callback" || path === "auth/oauth/vk/callback")
+  ) {
+    const provider = path.includes("/yandex/") ? "yandex" : "vk";
+    const clearCookies = [
+      `oauth_state=; Path=/api/auth/oauth/${provider}/callback; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`,
+      ...(provider === "vk"
+        ? [
+            `oauth_pkce=; Path=/api/auth/oauth/vk/callback; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`,
+          ]
+        : []),
+    ];
+    const code = url.searchParams.get("code") || "";
+    const state = url.searchParams.get("state") || "";
+    const expectedState = getCookie(req, "oauth_state");
+    if (!code || !state || state !== expectedState) {
+      return redirectRes("/?auth_error=oauth_state", clearCookies);
+    }
+    const callback = `${url.origin}/api/auth/oauth/${provider}/callback`;
+    let extEmail = "";
+    let extName = "";
+    try {
+      if (provider === "yandex") {
+        const tokRes = await fetch("https://oauth.yandex.ru/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            client_id: env.YANDEX_CLIENT_ID,
+            client_secret: env.YANDEX_CLIENT_SECRET,
+          }),
+        });
+        const tok = await tokRes.json();
+        if (!tok.access_token) throw new Error("token");
+        const profRes = await fetch("https://login.yandex.ru/info?format=json", {
+          headers: { Authorization: "OAuth " + tok.access_token },
+        });
+        const prof = await profRes.json();
+        extEmail = (prof.default_email || `yandex:${prof.id}@yandex.local`).toLowerCase();
+        extName = String(prof.display_name || prof.real_name || prof.login || "Пользователь").slice(0, 60);
+      } else {
+        const deviceId = url.searchParams.get("device_id") || "";
+        const verifier = getCookie(req, "oauth_pkce");
+        const tokRes = await fetch("https://id.vk.com/oauth2/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            code_verifier: verifier,
+            client_id: env.VK_CLIENT_ID,
+            device_id: deviceId,
+            redirect_uri: callback,
+            state,
+          }),
+        });
+        const tok = await tokRes.json();
+        if (!tok.access_token) throw new Error("token");
+        const profRes = await fetch("https://id.vk.com/oauth2/user_info", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: env.VK_CLIENT_ID,
+            access_token: tok.access_token,
+          }),
+        });
+        const prof = await profRes.json();
+        const u = prof.user || {};
+        extEmail = (u.email || `vk:${u.user_id || tok.user_id}@vk.local`).toLowerCase();
+        extName = `${u.first_name || ""} ${u.last_name || ""}`.trim().slice(0, 60) || "Пользователь VK";
+      }
+    } catch {
+      return redirectRes("/?auth_error=oauth_failed", clearCookies);
+    }
+    let user = await db.get("SELECT id FROM users WHERE email=?", extEmail);
+    let wsId = "";
+    const token = randomToken();
+    if (!user) {
+      const userId = uid();
+      wsId = uid();
+      const passwordHash = await hashPassword(randomToken() + randomToken());
+      await db.batch([
+        db.stmt(
+          "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
+          userId,
+          extEmail,
+          extName,
+          passwordHash,
+          "ru",
+        ),
+        ...createWorkspaceStmts(db, {
+          wsId,
+          userId,
+          name: "Мой бизнес",
+          templateId: "blank",
+          currency: "RUB",
+          locale: "ru",
+        }),
+        db.stmt(
+          "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+          await sha256(token),
+          userId,
+          wsId,
+          now() + 43200,
+        ),
+      ]);
+    } else {
+      const membership = await db.get(
+        "SELECT workspace_id FROM memberships WHERE user_id=? ORDER BY created,rowid LIMIT 1",
+        user.id,
+      );
+      if (!membership) return redirectRes("/?auth_error=no_workspace", clearCookies);
+      await db.run(
+        "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+        await sha256(token),
+        user.id,
+        membership.workspace_id,
+        now() + 43200,
+      );
+    }
+    return redirectRes("/", [
+      ...clearCookies,
+      cookieHeader(token, 43200)["Set-Cookie"],
+    ]);
+  }
 
   if (!demo && path === "invite/info") {
     const token = str(url.searchParams.get("token") || "", 128);
@@ -985,20 +1211,164 @@ async function api(req, env) {
   const ipHash = () =>
     sha256(req.headers.get("CF-Connecting-IP") || "local");
 
+  if (!demo && path === "auth/otp/send") {
+    const phone = normalizeRuPhone(d.phone);
+    check(phone, "Укажите российский номер в формате +7 999 123-45-67");
+    const channel = pick(d.channel || "sms", ["sms", "telegram"]);
+    if (channel === "sms") {
+      check(
+        env.SMSRU_API_KEY,
+        "SMS-шлюз не подключён. Добавьте секрет SMSRU_API_KEY в Cloudflare Worker.",
+        501,
+      );
+    } else {
+      check(
+        env.TELEGRAM_GATEWAY_TOKEN,
+        "Telegram Gateway не подключён. Добавьте секрет TELEGRAM_GATEWAY_TOKEN в Cloudflare Worker.",
+        501,
+      );
+    }
+    await limit(db, "otpip:" + (await ipHash()), 10, 600);
+    await limit(db, "otp:" + phone, 3, 600);
+    const code = randomOtp();
+    const expires = now() + 300;
+    const codeHash = await sha256(`${code}:${phone}:${expires}`);
+    if (channel === "sms") {
+      const resp = await fetch("https://sms.ru/sms/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          api_id: env.SMSRU_API_KEY,
+          to: phone.replace("+", ""),
+          msg: `Код входа в BLACK CRM: ${code}`,
+          json: "1",
+        }),
+      });
+      const out = await resp.json();
+      check(out?.status === "OK", "Не удалось отправить SMS. Проверьте баланс SMS.ru.", 502);
+    } else {
+      const resp = await fetch("https://gatewayapi.telegram.org/sendVerificationMessage", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + env.TELEGRAM_GATEWAY_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          phone_number: phone,
+          code,
+          ttl: 300,
+        }),
+      });
+      const out = await resp.json();
+      check(out?.ok, "Не удалось отправить код в Telegram Gateway.", 502);
+    }
+    await db.run(
+      "INSERT INTO auth_codes(phone,code_hash,expires,attempts,channel,created) VALUES(?,?,?,0,?,?) ON CONFLICT(phone) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires,attempts=0,channel=excluded.channel,created=excluded.created",
+      phone,
+      codeHash,
+      expires,
+      channel,
+      now(),
+    );
+    return json({ ok: true, channel, expires });
+  }
+
+  if (!demo && path === "auth/otp/verify") {
+    await limit(db, "otpver:" + (await ipHash()), 20, 600);
+    const phone = normalizeRuPhone(d.phone);
+    check(phone, "Неверный номер телефона");
+    const code = String(d.code || "").replace(/\D/g, "");
+    check(code.length === 6, "Введите 6-значный код");
+    const row = await db.get(
+      "SELECT phone,code_hash,expires,attempts FROM auth_codes WHERE phone=?",
+      phone,
+    );
+    check(row && row.expires > now(), "Код истёк. Запросите новый.", 401);
+    check(row.attempts < 5, "Слишком много попыток. Запросите новый код.", 429);
+    const expected = await sha256(`${code}:${phone}:${row.expires}`);
+    if (expected !== row.code_hash) {
+      await db.run(
+        "UPDATE auth_codes SET attempts=attempts+1 WHERE phone=?",
+        phone,
+      );
+      check(false, "Неверный код", 401);
+    }
+    await db.run("DELETE FROM auth_codes WHERE phone=?", phone);
+    const loginId = "phone:" + phone;
+    let user = await db.get("SELECT id FROM users WHERE email=?", loginId);
+    const token = randomToken();
+    if (!user) {
+      check(
+        d.consent === true,
+        "Нужно согласие на обработку персональных данных (152-ФЗ)",
+      );
+      const userId = uid(),
+        wsId = uid(),
+        name = String(d.name || "").trim().slice(0, 60) || "Клиент",
+        wsName = String(d.workspaceName || "").trim().slice(0, 80) || "Мой бизнес",
+        passwordHash = await hashPassword(randomToken() + randomToken());
+      await db.batch([
+        db.stmt(
+          "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
+          userId,
+          loginId,
+          name,
+          passwordHash,
+          "ru",
+        ),
+        ...createWorkspaceStmts(db, {
+          wsId,
+          userId,
+          name: wsName,
+          templateId: "blank",
+          currency: "RUB",
+          locale: "ru",
+        }),
+        db.stmt(
+          "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+          await sha256(token),
+          userId,
+          wsId,
+          now() + 43200,
+        ),
+      ]);
+      return json({ ok: true, isNew: true }, 200, cookieHeader(token, 43200));
+    }
+    const membership = await db.get(
+      "SELECT workspace_id FROM memberships WHERE user_id=? ORDER BY created,rowid LIMIT 1",
+      user.id,
+    );
+    check(membership, "No active workspace access", 403);
+    await db.run(
+      "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+      await sha256(token),
+      user.id,
+      membership.workspace_id,
+      now() + 43200,
+    );
+    return json({ ok: true, isNew: false }, 200, cookieHeader(token, 43200));
+  }
+
   if (!demo && path === "signup") {
     await limit(db, "signup:" + (await ipHash()), 10, 60);
     const name = str(d.name, 60);
-    const email = emailStr(d.email);
+    const email = authIdStr(d.email || d.phone);
     const password = passwordStr(d.password);
     const wsName = str(d.workspaceName, 80);
     const templateId = pick(d.template || "blank", TEMPLATE_IDS);
     const locale = pick(d.locale || "en", ["en", "ru"]);
+    check(
+      d.consent === true,
+      "Нужно согласие на обработку персональных данных (152-ФЗ)",
+    );
     const currency = d.currency
       ? pick(d.currency, CURRENCIES, "Unsupported currency")
       : undefined;
     check(
       !(await db.get("SELECT id FROM users WHERE email=?", email)),
-      "Email is already registered",
+      email.startsWith("phone:")
+        ? "Этот номер телефона уже зарегистрирован"
+        : "Email is already registered",
       409,
     );
     const userId = uid(),
@@ -1035,7 +1405,7 @@ async function api(req, env) {
 
   if (!demo && path === "login") {
     await limit(db, "login:" + (await ipHash()), 20, 60);
-    const email = emailStr(d.email);
+    const email = authIdStr(d.email || d.phone);
     const password = str(d.password, 128);
     const user = await db.get(
       "SELECT id,password_hash FROM users WHERE email=?",
@@ -1043,7 +1413,7 @@ async function api(req, env) {
     );
     check(
       user && (await verifyPassword(password, user.password_hash)),
-      "Invalid email or password",
+      "Неверный телефон/email или пароль",
       401,
     );
     const membership = await db.get(

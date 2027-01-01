@@ -182,6 +182,15 @@ CREATE TABLE IF NOT EXISTS followups(
 );
 CREATE INDEX IF NOT EXISTS followups_by_ws ON followups(workspace_id, due);
 
+CREATE TABLE IF NOT EXISTS auth_codes(
+  phone TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  channel TEXT NOT NULL,
+  created INTEGER NOT NULL DEFAULT(unixepoch())
+);
+
 CREATE TRIGGER IF NOT EXISTS account_added AFTER INSERT ON accounts BEGIN
   INSERT INTO jobs(id,workspace_id,name,action,status)
   SELECT lower(hex(randomblob(16))),NEW.workspace_id,name||' · '||NEW.name,action,CASE WHEN review=1 THEN 'Pending' ELSE 'Queued' END

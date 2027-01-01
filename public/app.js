@@ -527,6 +527,42 @@ function landing() {
   refresh();
 }
 
+let authProvidersState = { sms: false, telegram: false, yandex: false, vk: false };
+let otpState = { phone: "", channel: "sms", sent: false };
+
+function formatLoginId(v) {
+  const s = String(v || "");
+  if (s.startsWith("phone:+7") && s.length === 18) {
+    const d = s.slice(8);
+    return `+7 (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6, 8)}-${d.slice(8, 10)}`;
+  }
+  return s;
+}
+
+function openLegalDoc(kind) {
+  const isPrivacy = kind === "privacy";
+  popup(
+    isPrivacy
+      ? "Политика конфиденциальности (152-ФЗ)"
+      : "Пользовательское соглашение / Оферта",
+    isPrivacy
+      ? `<div class="legal-txt">
+          <p><b>Оператор персональных данных:</b> укажите наименование компании / ИП, ИНН, ОГРН и контактный email перед приёмом реальных клиентов.</p>
+          <p><b>Какие данные обрабатываются:</b> имя, номер телефона или email, название бизнеса, а также данные клиентов и сделок, которые вы самостоятельно загружаете в CRM.</p>
+          <p><b>Цели обработки:</b> регистрация и авторизация в сервисе, работа изолированного рабочего пространства, отправка сервисных уведомлений и напоминаний по вашему запросу.</p>
+          <p><b>Хранение и защита:</b> пароли хранятся в виде криптографического хеша PBKDF2-SHA256, доступ изолирован по workspace, сессии передаются через HttpOnly-cookie по HTTPS.</p>
+          <p><b>Права пользователя:</b> вы вправе запросить выгрузку, исправление или удаление своих персональных данных в любое время через поддержку оператора.</p>
+        </div>`
+      : `<div class="legal-txt">
+          <p><b>Сервис:</b> BLACK CRM — облачная система учёта клиентов, сделок и оплат (SaaS).</p>
+          <p><b>Реквизиты поставщика:</b> заполните ИНН, ОГРН, адрес и email поддержки перед запуском платных подписок.</p>
+          <p><b>Регистрация и доступ:</b> пользователь обязуется указывать достоверные данные и сохранять конфиденциальность пароля или кода подтверждения.</p>
+          <p><b>Ответственность за данные клиентов:</b> владелец рабочего пространства самостоятельно отвечает за наличие согласий своих клиентов на обработку ПДн и отправку сообщений в WhatsApp / SMS.</p>
+          <p><b>Тарифы и возврат:</b> базовый режим предоставляется бесплатно; платные функции (при их подключении) регулируются выбранным тарифом.</p>
+        </div>`,
+  );
+}
+
 function login(message = "") {
   if (inviteToken && inviteInfo && authMode === "invite") {
     showInvite(message);
@@ -540,11 +576,34 @@ function login(message = "") {
   db = null;
   modal.close();
   const isSignup = authMode === "signup";
-  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top">${B(esc(t("back")), "authmode:landing", "arrow-left", "auth-back")}${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", isSignup ? "" : "active")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}</div>${
-    isSignup
-      ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80"')}${select(t("currency"), "currency", CURRENCIES, I18N.get() === "ru" ? "RUB" : "USD")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
-      : `<form id="login">${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'autocomplete="current-password"')}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`
-  }<p id="error">${esc(message)}</p></section></div>`;
+  const isOtp = authMode === "otp";
+  const oauthBlock = isOtp
+    ? ""
+    : `<div class="auth-sep"><span>или войдите через</span></div>
+       <div class="auth-oauth">
+         <button type="button" class="oauth-btn oauth-ya" data-a="oauth:yandex"><span class="oa-badge">Я</span>Яндекс ID${authProvidersState.yandex ? "" : " <em>скоро</em>"}</button>
+         <button type="button" class="oauth-btn oauth-vk" data-a="oauth:vk"><span class="oa-badge">VK</span>VK ID${authProvidersState.vk ? "" : " <em>скоро</em>"}</button>
+       </div>`;
+  const consentHtml = `<label class="auth-consent"><input type="checkbox" name="consent" required><span>Я даю согласие на обработку персональных данных (152-ФЗ) и принимаю <button type="button" class="link-btn" data-a="legal:privacy">Политику конфиденциальности</button> и <button type="button" class="link-btn" data-a="legal:terms">Оферту</button>.</span></label>`;
+  const formHtml = isSignup
+    ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80"')}${select(t("currency"), "currency", CURRENCIES, "RUB")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}${consentHtml}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
+    : isOtp
+      ? `<form id="otpForm">
+          <div class="auth-ch">
+            <button type="button" data-a="otpch:sms" class="${otpState.channel === "sms" ? "active" : ""}">SMS-код${authProvidersState.sms ? "" : " · нет ключа"}</button>
+            <button type="button" data-a="otpch:telegram" class="${otpState.channel === "telegram" ? "active" : ""}">Telegram${authProvidersState.telegram ? "" : " · нет ключа"}</button>
+          </div>
+          ${!authProvidersState[otpState.channel] ? `<small class="auth-hint">${otpState.channel === "sms" ? "Для реальной отправки SMS добавьте секрет <b>SMSRU_API_KEY</b> в Cloudflare Worker." : "Для отправки в Telegram добавьте секрет <b>TELEGRAM_GATEWAY_TOKEN</b> в Cloudflare Worker."}</small>` : ""}
+          ${field("Российский телефон (+7)", "phone", otpState.phone, "tel", 'autocomplete="tel" placeholder="+7 999 123-45-67"')}
+          ${
+            otpState.sent
+              ? `${field("Код из 6 цифр", "code", "", "text", 'inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456"')}${consentHtml}<div class="tools"><button type="submit" class="dark">Войти по коду ${I("arrow-right")}</button><button type="button" data-a="otpreset">Другой номер</button></div>`
+              : `<button type="submit" class="dark">Получить код ${I("arrow-right")}</button>`
+          }
+        </form>`
+      : `<form id="login">${field("Телефон (+7) или email", "email", "", "text", 'autocomplete="username" placeholder="+7 999 123-45-67 или you@company.ru"')}${field(t("password"), "password", "", "password", 'autocomplete="current-password"')}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`;
+
+  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top">${B(esc(t("back")), "authmode:landing", "arrow-left", "auth-back")}${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : isOtp ? "Быстрый вход по одноразовому коду на российский номер" : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", authMode === "login" ? "active" : "")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}${B("По коду", "authmode:otp", "", isOtp ? "active" : "")}</div>${formHtml}${oauthBlock}<p id="error">${esc(message)}</p><div class="auth-legal-foot"><button type="button" class="link-btn" data-a="legal:privacy">Политика (152-ФЗ)</button> · <button type="button" class="link-btn" data-a="legal:terms">Оферта</button></div></section></div>`;
   refresh();
 }
 
@@ -553,6 +612,7 @@ async function request(path, data, demo = db?.demo) {
     path === "login" ||
     path === "signup" ||
     path === "logout" ||
+    path.startsWith("auth/") ||
     path.startsWith("invite/");
   const r = await fetch(
     "/api/" + (demo && !isAuth ? "demo/" : "") + path,
@@ -1851,7 +1911,7 @@ function settings() {
  ) : ""}
  ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
 </div><div class="stack">
- ${card(t("my_profile"), head(esc(db.name), pill(t("role_" + db.me.role) || db.me.role)) + `<small>${esc(db.me.email)}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
+ ${card(t("my_profile"), head(esc(db.name), pill(t("role_" + db.me.role) || db.me.role)) + `<small>${esc(formatLoginId(db.me.email))}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
  ${owner ? card("Ссылка для партнёра", `<p>Одноразовая ссылка без ввода email — партнёр сам создаст вход и увидит CRM изнутри (действует 7 дней).</p><div class="tools">${B("Ссылка: только просмотр", "partnerlink:Viewer", "copy", "dark")}${B("Ссылка: редактор", "partnerlink:Editor", "copy")}</div>`, "", "Гостевой / партнёрский доступ", "summary") : ""}
  ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(t("role_" + m.role) || m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x", "mini-act")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email === "*partner*" ? "Партнёрская ссылка" : inv.email), pill(t("role_" + inv.role) || inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x", "mini-act"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
  ${card(
@@ -3161,8 +3221,38 @@ async function action(key) {
     else login();
     return;
   }
+  if (a === "legal") {
+    openLegalDoc(s);
+    return;
+  }
+  if (a === "oauth") {
+    if (!authProvidersState[s]) {
+      const msg =
+        s === "yandex"
+          ? "Яндекс ID ещё не подключён: добавьте секреты YANDEX_CLIENT_ID и YANDEX_CLIENT_SECRET в Cloudflare Worker."
+          : "VK ID ещё не подключён: добавьте секреты VK_CLIENT_ID и VK_CLIENT_SECRET в Cloudflare Worker.";
+      const err = $("#error");
+      if (err) err.textContent = msg;
+      else toast(msg);
+      return;
+    }
+    location.href = "/api/auth/oauth/" + s;
+    return;
+  }
+  if (a === "otpch") {
+    otpState.channel = s;
+    otpState.sent = false;
+    login();
+    return;
+  }
+  if (a === "otpreset") {
+    otpState.sent = false;
+    login();
+    return;
+  }
   if (a === "authmode") {
     authMode = s;
+    otpState.sent = false;
     login();
     return;
   }
@@ -4020,8 +4110,32 @@ app.onsubmit = (e) => {
         currency: f.currency.value,
         template: signupTpl,
         locale: I18N.get(),
+        consent: Boolean(f.consent?.checked),
       });
       if (ok) await load();
+    } else if (f.id === "otpForm") {
+      otpState.phone = f.phone.value;
+      if (!otpState.sent) {
+        const res = await request("auth/otp/send", {
+          phone: f.phone.value,
+          channel: otpState.channel,
+        });
+        if (res?.ok) {
+          otpState.sent = true;
+          login();
+          toast("Код отправлен на " + otpState.phone);
+        }
+      } else {
+        const ok = await request("auth/otp/verify", {
+          phone: f.phone.value,
+          code: f.code.value,
+          consent: Boolean(f.consent?.checked),
+        });
+        if (ok) {
+          otpState.sent = false;
+          await load();
+        }
+      }
     } else if (f.id === "inviteForm") {
       const ok = await request("invite/accept", {
         token: inviteToken,
@@ -4254,6 +4368,25 @@ app.ondrop = (e) => {
 };
 
 async function boot() {
+  try {
+    const p = await fetch("/api/auth/providers", { cache: "no-store" });
+    if (p.ok) authProvidersState = await p.json();
+  } catch {}
+  const params = new URLSearchParams(location.search);
+  const authErr = params.get("auth_error");
+  if (authErr) {
+    const map = {
+      yandex_unconfigured: "Яндекс ID ещё не настроен (добавьте YANDEX_CLIENT_ID и YANDEX_CLIENT_SECRET).",
+      vk_unconfigured: "VK ID ещё не настроен (добавьте VK_CLIENT_ID и VK_CLIENT_SECRET).",
+      oauth_state: "Сессия входа истекла. Попробуйте снова.",
+      oauth_failed: "Не удалось завершить вход через внешний сервис.",
+      no_workspace: "Для этого аккаунта нет активного пространства.",
+    };
+    history.replaceState(null, "", "/");
+    authMode = "login";
+    login(map[authErr] || "Ошибка авторизации.");
+    return;
+  }
   if (inviteToken) {
     try {
       inviteInfo = await request("invite/info?token=" + encodeURIComponent(inviteToken));

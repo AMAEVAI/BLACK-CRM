@@ -57,6 +57,7 @@ async function setup(t, extraEnv = {}) {
       template: overrides.template || "blank",
       currency: overrides.currency || "USD",
       locale: overrides.locale || "en",
+      consent: overrides.consent !== undefined ? overrides.consent : true,
     });
     return { api, email, password };
   }
@@ -92,6 +93,7 @@ test("Signup, login validation, CSRF origin check and logout", async (t) => {
       email,
       password,
       workspaceName: "Dup",
+      consent: true,
     },
     409,
   );
@@ -711,6 +713,7 @@ test("Partner invite link: owner-only, any-email guest accept, read-only & singl
     email: "existing@example.test",
     password: "existingpass123",
     workspaceName: "Other Co",
+    consent: true,
   });
   const eInv = await owner("invite/partner", { role: "Editor" });
   await other("invite/accept", { token: eInv.token });
@@ -776,4 +779,75 @@ test("Blank CRM constructor: auto-triggers builder, persists modules/fields/reci
   assert.equal(st.workspace.template, "fashion");
   assert.equal(st.workspace.cfg.modules, null);
   assert.equal(st.workspace.cfg.builder_done, true);
+});
+
+test("Russian auth: +7 phone signup/login, 152-FZ consent, OTP & OAuth provider checks", async (t) => {
+  const { browser, env } = await setup(t);
+  const client = browser();
+
+  // Providers report false without secrets
+  const prov = await client("auth/providers");
+  assert.deepEqual(prov, { sms: false, telegram: false, yandex: false, vk: false });
+
+  // Signup blocked without 152-FZ consent
+  await client(
+    "signup",
+    {
+      name: "Иван",
+      email: "+7 (999) 123-45-67",
+      password: "strongpass123",
+      workspaceName: "АвтоМастер",
+      template: "blank",
+      currency: "RUB",
+      locale: "ru",
+      consent: false,
+    },
+    400,
+  );
+
+  // Signup with Russian phone formats cleanly
+  await client("signup", {
+    name: "Иван",
+    email: "8 999 123-45-67",
+    password: "strongpass123",
+    workspaceName: "АвтоМастер",
+    template: "blank",
+    currency: "RUB",
+    locale: "ru",
+    consent: true,
+  });
+  let st = await client("state");
+  assert.equal(st.me.email, "phone:+79991234567");
+  assert.equal(st.workspace.cfg.builder_done, false);
+
+  // Login works with normalized phone format (+7...)
+  await client("logout", {});
+  await client("login", {
+    email: "+7 999 123 45 67",
+    password: "strongpass123",
+  });
+  st = await client("state");
+  assert.equal(st.workspace.name, "АвтоМастер");
+
+  // Unconfigured OTP returns honest 501
+  await client(
+    "auth/otp/send",
+    { phone: "+7 900 111-22-33", channel: "sms" },
+    501,
+  );
+
+  // Unconfigured OAuth redirects cleanly to ?auth_error=...
+  const rUn = await worker.fetch(new Request(origin + "/api/auth/oauth/yandex"), env);
+  assert.equal(rUn.status, 302);
+  assert.match(rUn.headers.get("location"), /auth_error=yandex_unconfigured/);
+
+  // Configured OAuth redirects to oauth.yandex.ru with CSRF state cookie
+  const rCfg = await worker.fetch(new Request(origin + "/api/auth/oauth/yandex"), {
+    ...env,
+    YANDEX_CLIENT_ID: "ya-id",
+    YANDEX_CLIENT_SECRET: "ya-secret",
+  });
+  assert.equal(rCfg.status, 302);
+  assert.match(rCfg.headers.get("location"), /^https:\/\/oauth\.yandex\.ru\/authorize/);
+  assert.match(rCfg.headers.get("set-cookie"), /oauth_state=/);
 });
