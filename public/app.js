@@ -726,30 +726,71 @@ function periodSwitch() {
 }
 
 function trend() {
-  const points = Array.from({ length: days }, (_, i) => ({
+  const raw = Array.from({ length: days }, (_, i) => ({
     date: today(days - i - 1),
     value: 0,
+    count: 0,
   }));
   let prev = 0;
   for (const x of db.payments) {
     const age = Math.round(
       (Date.parse(today()) - Date.parse(x.day)) / 86400000,
     );
-    if (age >= 0 && age < days) points[days - 1 - age].value += x.cents;
-    else if (age >= days && age < days * 2) prev += x.cents;
+    if (age >= 0 && age < days) {
+      const slot = raw[days - 1 - age];
+      slot.value += x.cents;
+      slot.count++;
+    } else if (age >= days && age < days * 2) prev += x.cents;
   }
-  const max = Math.max(0, ...points.map((x) => x.value)),
+
+  // Group 90d into 18 clean 5-day bars so columns always look substantial
+  const step = days === 90 ? 5 : 1;
+  const buckets = [];
+  for (let i = 0; i < raw.length; i += step) {
+    const slice = raw.slice(i, i + step);
+    const val = slice.reduce((s, r) => s + r.value, 0);
+    const cnt = slice.reduce((s, r) => s + r.count, 0);
+    buckets.push({
+      start: slice[0].date,
+      end: slice.at(-1).date,
+      value: val,
+      count: cnt,
+      dayIndex: raw.length - 1 - (i + slice.length - 1),
+      containsDay:
+        days - 1 - day >= i && days - 1 - day < i + slice.length,
+    });
+  }
+
+  const max = Math.max(0, ...buckets.map((b) => b.value)),
     scale = max || 10000,
-    total = points.reduce((s, x) => s + x.value, 0),
-    activeDays = points.filter((x) => x.value > 0).length,
-    selected = points[days - 1 - day] || points.at(-1),
+    total = raw.reduce((s, x) => s + x.value, 0),
+    selected = raw[days - 1 - day] || raw.at(-1),
     mean = Math.round(total / days),
-    count = db.payments.filter((x) => x.day === selected.date).length,
     ru = I18N.get() === "ru";
-  const avgLine =
-    activeDays >= 2
-      ? `<div class="average" style="bottom:${(100 * mean) / scale}%"></div>`
-      : "";
+
+  const W = 600,
+    H = 180,
+    padT = 14,
+    padB = 4,
+    innerH = H - padT - padB,
+    slotW = W / buckets.length,
+    barW = Math.min(28, Math.max(6, slotW * 0.62));
+
+  const barsSvg = buckets
+    .map((b, i) => {
+      const cx = i * slotW + slotW / 2;
+      const x = cx - barW / 2;
+      if (!b.value) {
+        return `<rect x="${x.toFixed(1)}" y="${H - padB - 3}" width="${barW.toFixed(1)}" height="3" rx="1.5" fill="#eaecf0" class="rc-bar zero"/>`;
+      }
+      const h = Math.max(8, (b.value / scale) * innerH);
+      const y = H - padB - h;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="${b.containsDay ? "url(#rcBarActive)" : "#cbd2e1"}" class="rc-bar has"/>`;
+    })
+    .join("");
+
+  const midLabel = fmtShortDate(raw[Math.floor(raw.length / 2)].date);
+
   return {
     total,
     prev,
@@ -758,47 +799,48 @@ function trend() {
         <div class="detail-top">
           <small>${esc(fmtShortDate(selected.date))}</small>
           <strong>${usd(selected.value)}</strong>
-          <small>${esc(payCountLabel(count))}</small>
+          <small>${esc(payCountLabel(selected.count))}</small>
         </div>
         <div class="detail-stats">
           <div><small>${ru ? "За период" : "Period total"}</small><b>${usd(total)}</b></div>
           <div><small>${ru ? "В среднем/день" : "Daily avg"}</small><b>${usd(mean)}</b></div>
         </div>
       </div>
-      <div class="plot">
-        <div class="plot-area">
-          <div class="y-grid">
-            <span><small>${max ? esc(usd(max)) : ""}</small></span>
-            <span><small>${max ? esc(usd(Math.round(max / 2))) : ""}</small></span>
-            <span><small>${esc(usd(0))}</small></span>
+      <div class="rc-wrap">
+        <div class="rc-body">
+          <div class="rc-y">
+            <small>${max ? esc(usd(max)) : ""}</small>
+            <small>${max ? esc(usd(Math.round(max / 2))) : ""}</small>
+            <small>${esc(usd(0))}</small>
           </div>
-          <div class="bars day ${days === 90 ? "dense" : ""}">
-            ${avgLine}
-            ${points
-              .map(({ date, value }, i) => {
-                const pct = value ? Math.max(4, (100 * value) / scale) : 0;
-                const cls = [
-                  date === selected.date ? "chosen" : "",
-                  value > 0 ? "has" : "zero",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                return B(
-                  `<i style="height:${value ? pct : 2}%"></i>`,
-                  "day:" + (days - 1 - i),
-                  "",
-                  cls,
-                  fmtShortDate(date) + " · " + usd(value),
-                );
-              })
-              .join("")}
+          <div class="rc-stage">
+            <svg class="rc-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="rcBarActive" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#111318"/>
+                  <stop offset="100%" stop-color="#3a3f4b"/>
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="${padT}" x2="${W}" y2="${padT}" stroke="#eceef2" stroke-dasharray="4 4" stroke-width="1"/>
+              <line x1="0" y1="${padT + innerH / 2}" x2="${W}" y2="${padT + innerH / 2}" stroke="#eceef2" stroke-dasharray="4 4" stroke-width="1"/>
+              <line x1="0" y1="${H - padB}" x2="${W}" y2="${H - padB}" stroke="#d8dbe2" stroke-width="1"/>
+              ${barsSvg}
+            </svg>
+            <div class="rc-hits">
+              ${buckets
+                .map(
+                  (b) =>
+                    `<button type="button" data-a="day:${b.dayIndex}" title="${esc((b.start === b.end ? fmtShortDate(b.start) : fmtShortDate(b.start) + " – " + fmtShortDate(b.end)) + " · " + usd(b.value))}" aria-label="${esc(fmtShortDate(b.end))}"></button>`,
+                )
+                .join("")}
+            </div>
           </div>
         </div>
-        ${axis([
-          fmtShortDate(points[0].date),
-          fmtShortDate(points[Math.floor(days / 2)].date),
-          fmtShortDate(today()),
-        ])}
+        <div class="rc-x">
+          <small>${esc(fmtShortDate(raw[0].date))}</small>
+          <small>${esc(midLabel)}</small>
+          <small>${esc(fmtShortDate(raw.at(-1).date))}</small>
+        </div>
       </div>
     </div>`,
   };
