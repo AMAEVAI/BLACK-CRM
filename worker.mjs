@@ -1,33 +1,135 @@
+import {
+  CURRENCIES,
+  FIELD_TYPES,
+  STAGE_COLORS,
+  STAGE_KINDS,
+  TEMPLATE_IDS,
+  getTemplate,
+} from "./templates.mjs";
+
 const now = () => Math.floor(Date.now() / 1000),
   uid = () => crypto.randomUUID(),
-  key = () => uid().replaceAll("-", "") + uid().replaceAll("-", "");
-const hash = async (s) =>
-  Array.from(
+  randomToken = () => uid().replaceAll("-", "") + uid().replaceAll("-", "");
+
+const hex = (bytes) =>
+  Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+
+const unhex = (s) =>
+  new Uint8Array((s.match(/.{2}/g) || []).map((b) => parseInt(b, 16)));
+
+const sha256 = async (s) =>
+  hex(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
     ),
-    (n) => n.toString(16).padStart(2, "0"),
-  ).join("");
+  );
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    key,
+    256,
+  );
+  return "pbkdf2$" + hex(salt) + "$" + hex(new Uint8Array(bits));
+}
+
+async function verifyPassword(password, stored) {
+  if (typeof stored !== "string") return false;
+  const [alg, saltHex, hashHex] = stored.split("$");
+  if (alg !== "pbkdf2" || !saltHex || !hashHex) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: unhex(saltHex),
+      iterations: 100000,
+      hash: "SHA-256",
+    },
+    key,
+    256,
+  );
+  return timingSafeEqual(new Uint8Array(bits), unhex(hashHex));
+}
+
 const json = (data, status = 200, headers = {}) =>
   Response.json(data, {
     status,
     headers: { "Cache-Control": "private, no-store", ...headers },
   });
+
 function check(ok, message = "Invalid input", status = 400) {
   if (!ok) throw Object.assign(Error(message), { status });
 }
+
 function str(v, max = 140, optional = false) {
   check(typeof v === "string" && (optional || v.trim()) && v.length <= max);
   return v.trim();
 }
+
+function emailStr(v) {
+  const e = str(v, 160).toLowerCase();
+  check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e), "Invalid email address");
+  return e;
+}
+
+function passwordStr(v) {
+  check(
+    typeof v === "string" && v.length >= 8 && v.length <= 128,
+    "Password must be 8 to 128 characters",
+  );
+  return v;
+}
+
 function integer(v, max, min = 0) {
   check(Number.isSafeInteger(v) && v >= min && v <= max);
   return v;
 }
-function pick(v, opts) {
-  check(opts.includes(v));
+
+function pick(v, opts, message = "Invalid input") {
+  check(opts.includes(v), message);
   return v;
 }
+
+function validDate(v) {
+  return (
+    typeof v === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+    Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0, 10) === v
+  );
+}
+
+function slugify(name) {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "workspace";
+  return base + "-" + uid().slice(0, 6);
+}
+
 function sql(env) {
   const stmt = (q, ...args) => env.DB.prepare(q).bind(...args);
   return {
@@ -38,13 +140,184 @@ function sql(env) {
     batch: (a) => env.DB.batch(a),
   };
 }
+
 const features = (e) => ({
   Stripe: !!e.STRIPE_KEY,
   HubSpot: !!e.HUBSPOT_TOKEN,
   Slack: !!e.SLACK_WEBHOOK,
   AI: !!e.AI || !!(e.CF_ACCOUNT_ID && e.CF_AI_TOKEN),
 });
+
 const model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+function validateStages(raw) {
+  check(
+    Array.isArray(raw) && raw.length >= 3 && raw.length <= 12,
+    "Define 3 to 12 pipeline stages",
+  );
+  const seen = new Set();
+  const out = raw.map((s) => {
+    check(s && typeof s === "object" && !Array.isArray(s), "Invalid stage");
+    const id = str(s.id, 32);
+    check(/^[a-z0-9_-]{1,32}$/.test(id), "Invalid stage ID");
+    check(!seen.has(id), "Duplicate stage ID");
+    seen.add(id);
+    return {
+      id,
+      name: str(s.name, 40),
+      kind: pick(s.kind, STAGE_KINDS, "Invalid stage kind"),
+      color: pick(s.color, STAGE_COLORS, "Invalid stage color"),
+    };
+  });
+  for (const kind of STAGE_KINDS)
+    check(
+      out.some((s) => s.kind === kind),
+      "Pipeline needs at least one open, won and lost stage",
+    );
+  return out;
+}
+
+function validateFields(raw) {
+  check(raw && typeof raw === "object" && !Array.isArray(raw), "Invalid fields");
+  const out = {};
+  for (const entity of ["account", "deal"]) {
+    const arr = raw[entity] ?? [];
+    check(
+      Array.isArray(arr) && arr.length <= 15,
+      "Maximum 15 custom fields per entity",
+    );
+    const seen = new Set();
+    out[entity] = arr.map((f) => {
+      check(f && typeof f === "object" && !Array.isArray(f), "Invalid field");
+      const key = str(f.key, 32);
+      check(/^[a-z0-9_]{1,32}$/.test(key), "Invalid field key");
+      check(!seen.has(key), "Duplicate field key");
+      seen.add(key);
+      const type = pick(f.type, FIELD_TYPES, "Invalid field type");
+      const def = {
+        key,
+        label: str(f.label, 48),
+        type,
+        required: !!f.required,
+      };
+      if (type === "select") {
+        check(
+          Array.isArray(f.options) &&
+            f.options.length >= 1 &&
+            f.options.length <= 20,
+          "Select field needs 1 to 20 options",
+        );
+        def.options = [
+          ...new Set(f.options.map((o) => str(String(o), 48))),
+        ];
+      }
+      return def;
+    });
+  }
+  return out;
+}
+
+function validateMeta(raw, defs) {
+  if (raw === undefined || raw === null) raw = {};
+  check(
+    typeof raw === "object" && !Array.isArray(raw),
+    "Invalid custom fields data",
+  );
+  const byKey = new Map(defs.map((d) => [d.key, d]));
+  for (const k of Object.keys(raw))
+    check(byKey.has(k), "Unknown custom field: " + k);
+  const out = {};
+  for (const def of defs) {
+    const v = raw[def.key];
+    const empty =
+      v === undefined ||
+      v === null ||
+      (def.type !== "boolean" && typeof v === "string" && v.trim() === "");
+    if (empty) {
+      check(!def.required, "Required field missing: " + def.label);
+      continue;
+    }
+    if (def.type === "text") {
+      check(typeof v === "string" && v.length <= 300, "Invalid value: " + def.label);
+      out[def.key] = v.trim();
+    } else if (def.type === "number") {
+      check(
+        typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e12,
+        "Invalid number: " + def.label,
+      );
+      out[def.key] = v;
+    } else if (def.type === "date") {
+      check(validDate(v), "Invalid date: " + def.label);
+      out[def.key] = v;
+    } else if (def.type === "select") {
+      check(
+        typeof v === "string" && def.options.includes(v),
+        "Invalid option: " + def.label,
+      );
+      out[def.key] = v;
+    } else if (def.type === "boolean") {
+      check(typeof v === "boolean", "Invalid checkbox: " + def.label);
+      out[def.key] = v;
+    }
+  }
+  return JSON.stringify(out);
+}
+
+function parseWorkspace(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    currency: row.currency,
+    template: row.template,
+    stages: JSON.parse(row.stages_json),
+    fields: JSON.parse(row.fields_json),
+    plan: row.plan,
+    sub_status: row.sub_status,
+    created: row.created,
+  };
+}
+
+function createWorkspaceStmts(db, { wsId, userId, name, templateId, currency, locale }) {
+  const tpl = getTemplate(templateId, locale);
+  const wsCurrency = currency || tpl.currency;
+  const stmts = [
+    db.stmt(
+      "INSERT INTO workspaces(id,name,slug,currency,template,stages_json,fields_json) VALUES(?,?,?,?,?,?,?)",
+      wsId,
+      name,
+      slugify(name),
+      wsCurrency,
+      tpl.id,
+      JSON.stringify(tpl.stages),
+      JSON.stringify(tpl.fields),
+    ),
+    db.stmt(
+      "INSERT INTO memberships(id,workspace_id,user_id,role) VALUES(?,?,?,'Owner')",
+      uid(),
+      wsId,
+      userId,
+    ),
+    db.stmt("INSERT INTO config(workspace_id) VALUES(?)", wsId),
+  ];
+  for (const r of tpl.rules) {
+    stmts.push(
+      db.stmt(
+        "INSERT INTO rules(id,workspace_id,name,event,threshold,action,review,active) VALUES(?,?,?,?,?,?,?,1)",
+        uid(),
+        wsId,
+        r.name,
+        r.event,
+        r.threshold,
+        r.action,
+        r.review,
+      ),
+    );
+  }
+  return stmts;
+}
+
 async function limit(db, name, max, seconds) {
   const row = await db.get(
     "INSERT INTO quota VALUES(?,1) ON CONFLICT(bucket) DO UPDATE SET n=n+1 RETURNING n",
@@ -52,27 +325,36 @@ async function limit(db, name, max, seconds) {
   );
   check(row.n <= max, "Too many requests. Try again later.", 429);
 }
-async function overview(db) {
+
+async function overview(db, wsId) {
   const [accounts, payments, open] = await Promise.all([
     db.get(
-      "SELECT count(*) AS accounts,count(health) AS rated,round(avg(health)) AS score,count(CASE WHEN health<60 THEN 1 END) AS risk FROM accounts",
+      "SELECT count(*) AS accounts,count(health) AS rated,round(avg(health)) AS score,count(CASE WHEN health<60 THEN 1 END) AS risk FROM accounts WHERE workspace_id=?",
+      wsId,
     ),
     db.get(
-      "SELECT coalesce(sum(cents),0) AS totalCents,coalesce(sum(CASE WHEN day>=date('now','-29 days') THEN cents END),0) AS last30Cents FROM payments",
+      "SELECT coalesce(sum(cents),0) AS totalCents,coalesce(sum(CASE WHEN day>=date('now','-29 days') THEN cents END),0) AS last30Cents FROM payments WHERE workspace_id=?",
+      wsId,
     ),
-    db.get("SELECT count(*) AS openTasks FROM tasks WHERE status='Open'"),
+    db.get(
+      "SELECT count(*) AS openTasks FROM tasks WHERE workspace_id=? AND status='Open'",
+      wsId,
+    ),
   ]);
   return { ...accounts, ...payments, ...open };
 }
-async function report(db, id, name) {
-  const s = await overview(db);
+
+async function report(db, wsId, id, name) {
+  const s = await overview(db, wsId);
   await db.run(
-    "INSERT OR IGNORE INTO reports(id,name,content) VALUES(?,?,?)",
+    "INSERT OR IGNORE INTO reports(id,workspace_id,name,content) VALUES(?,?,?,?)",
     id,
+    wsId,
     name,
     JSON.stringify(s),
   );
 }
+
 async function remote(env, url, init) {
   const res = await (env.transport || fetch)(url, {
     ...init,
@@ -82,7 +364,8 @@ async function remote(env, url, init) {
   check(res.ok, "Provider returned HTTP " + res.status, 502);
   return res;
 }
-async function ai(env, db, q) {
+
+async function ai(env, db, wsId, q) {
   const probe = !db;
   check(features(env).AI, "Workers AI is not configured", 503);
   const input = {
@@ -92,8 +375,8 @@ async function ai(env, db, q) {
           {
             role: "system",
             content:
-              "You are BLACK CRM. Answer in the user language. Use only these verified aggregate workspace statistics. Money is in USD cents. Never claim access to specific customers, or perform actions. State limitations. " +
-              JSON.stringify(await overview(db)),
+              "You are BLACK CRM. Answer in the user language. Use only these verified aggregate workspace statistics. Money is in minor units (cents). Never claim access to specific customers, or perform actions. State limitations. " +
+              JSON.stringify(await overview(db, wsId)),
           },
           { role: "user", content: q },
         ],
@@ -122,18 +405,21 @@ async function ai(env, db, q) {
       ).result;
   return str(result?.response, 20000);
 }
+
 const providerKeys = {
   Stripe: ["STRIPE_KEY"],
   HubSpot: ["HUBSPOT_TOKEN"],
   Slack: ["SLACK_WEBHOOK"],
   AI: ["CF_AI_TOKEN", "CF_ACCOUNT_ID"],
 };
+
 export function applyConnections(env, records) {
   for (const [provider, keys] of Object.entries(providerKeys)) {
     if (!Object.hasOwn(records, provider)) continue;
     for (const k of keys) env[k] = records[provider]?.[k] || "";
   }
 }
+
 async function connection(env, d) {
   check(env.vault, "Open BLACK CRM for Mac in Live mode", 403);
   const provider = pick(d.provider, Object.keys(providerKeys));
@@ -169,7 +455,7 @@ async function connection(env, d) {
   try {
     if (provider === "Slack")
       await slack(candidate, "BLACK CRM · Connection test");
-    else if (provider === "AI") await ai(candidate, null);
+    else if (provider === "AI") await ai(candidate, null, null);
     else {
       const stripe = provider === "Stripe";
       const url = stripe
@@ -191,6 +477,7 @@ async function connection(env, d) {
   }
   if (mode === "save") await env.vault.save(provider, values);
 }
+
 async function slack(env, text) {
   check(
     /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_/-]+$/.test(
@@ -218,33 +505,47 @@ async function slack(env, text) {
     502,
   );
 }
-async function execute(db, env, id) {
+
+async function execute(db, env, wsId, id) {
   const job = await db.get(
-    "UPDATE jobs SET status='Running',started=unixepoch() WHERE id=? AND status='Queued' RETURNING *",
+    "UPDATE jobs SET status='Running',started=unixepoch() WHERE id=? AND workspace_id=? AND status='Queued' RETURNING *",
     id,
+    wsId,
   );
   if (!job) return;
   try {
     if (job.action === "Slack") await slack(env, job.name);
     else if (job.action === "Task")
       await db.run(
-        "INSERT OR IGNORE INTO tasks(id,name) VALUES(?,?)",
+        "INSERT OR IGNORE INTO tasks(id,workspace_id,name) VALUES(?,?,?)",
         job.id,
+        wsId,
         job.name,
       );
-    else await report(db, job.id, job.name);
-    await db.run("UPDATE jobs SET status='Done' WHERE id=?", id);
+    else await report(db, wsId, job.id, job.name);
+    await db.run(
+      "UPDATE jobs SET status='Done' WHERE id=? AND workspace_id=?",
+      id,
+      wsId,
+    );
   } catch {
-    await db.run("UPDATE jobs SET status='Failed' WHERE id=?", id);
+    await db.run(
+      "UPDATE jobs SET status='Failed' WHERE id=? AND workspace_id=?",
+      id,
+      wsId,
+    );
   }
 }
-async function drain(db, env) {
+
+async function drain(db, env, wsId) {
   for (const j of await db.all(
-    "SELECT id FROM jobs WHERE status='Queued' ORDER BY created,rowid LIMIT 8",
+    "SELECT id FROM jobs WHERE workspace_id=? AND status='Queued' ORDER BY created,rowid LIMIT 8",
+    wsId,
   ))
-    await execute(db, env, j.id);
+    await execute(db, env, wsId, j.id);
 }
-async function sync(db, env, provider) {
+
+async function sync(db, env, wsId, provider) {
   const stripe = provider === "Stripe";
   check(features(env)[provider], provider + " is not configured", 503);
   let cursor = "",
@@ -283,8 +584,9 @@ async function sync(db, env, provider) {
         );
         batch.push(
           db.stmt(
-            "INSERT INTO payments VALUES(?,NULL,?,?,'Stripe',?) ON CONFLICT(id) DO UPDATE SET cents=excluded.cents WHERE payments.cents<>excluded.cents",
-            "stripe:" + str(item.id),
+            "INSERT INTO payments(id,workspace_id,account,cents,currency,day,source,memo) VALUES(?,?,NULL,?,'USD',?,'Stripe',?) ON CONFLICT(id) DO UPDATE SET cents=excluded.cents WHERE payments.workspace_id=excluded.workspace_id AND payments.cents<>excluded.cents",
+            wsId + ":stripe:" + str(item.id),
+            wsId,
             cents,
             new Date(item.created * 1000).toISOString().slice(0, 10),
             item.id,
@@ -300,8 +602,9 @@ async function sync(db, env, provider) {
         }
         batch.push(
           db.stmt(
-            "INSERT INTO accounts(id,name,email,notes,source) VALUES(?,?,'','','HubSpot') ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated=unixepoch(),version=accounts.version+1 WHERE accounts.name<>excluded.name",
-            "hub:" + str(item.id),
+            "INSERT INTO accounts(id,workspace_id,name,email,notes,meta,source) VALUES(?,?,?,'','','{}','HubSpot') ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated=unixepoch(),version=accounts.version+1 WHERE accounts.workspace_id=excluded.workspace_id AND accounts.name<>excluded.name",
+            wsId + ":hub:" + str(item.id),
+            wsId,
             name,
           ),
         );
@@ -327,48 +630,55 @@ async function sync(db, env, provider) {
     " skipped" +
     (cursor ? " · first 2,000 only" : "");
   await db.run(
-    "INSERT INTO jobs(id,name,action,status) VALUES(?,?,'Sync','Done')",
+    "INSERT INTO jobs(id,workspace_id,name,action,status) VALUES(?,?,?,'Sync','Done')",
     uid(),
+    wsId,
     note,
   );
   return note;
 }
+
 export async function schedule(env) {
-  const db = sql(env),
-    config = await db.get("SELECT * FROM config WHERE id=1");
+  const db = sql(env);
   await db.run(
     "UPDATE jobs SET status='Failed' WHERE status='Running' AND started<unixepoch()-600",
   );
   await db.run("DELETE FROM sessions WHERE expires<=?", now());
+  await db.run("DELETE FROM invites WHERE expires<=?", now());
   await db.run(
     "DELETE FROM quota WHERE CAST(substr(bucket,1,instr(bucket,':')-1) AS INTEGER) < ?",
     now() - 172800,
   );
-  if (config.weekly) {
-    const week = await db.get(
-      "SELECT date('now','-6 days','weekday 1') AS day",
-    );
-    await report(
-      db,
-      "week:" + week.day,
-      "Week of " + week.day + " · opening snapshot",
-    );
-  }
-  if (config.sync)
-    for (const p of ["Stripe", "HubSpot"])
-      if (features(env)[p]) {
-        try {
-          await sync(db, env, p);
-        } catch {
-          await db.run(
-            "INSERT INTO jobs(id,name,action,status) VALUES(?,?,'Sync','Failed')",
-            uid(),
-            p + " · check credentials and limits",
-          );
+  const configs = await db.all("SELECT * FROM config");
+  const week = await db.get("SELECT date('now','-6 days','weekday 1') AS day");
+  for (const config of configs) {
+    const wsId = config.workspace_id;
+    if (config.weekly) {
+      await report(
+        db,
+        wsId,
+        wsId + ":week:" + week.day,
+        "Week of " + week.day + " · opening snapshot",
+      );
+    }
+    if (config.sync)
+      for (const p of ["Stripe", "HubSpot"])
+        if (features(env)[p]) {
+          try {
+            await sync(db, env, wsId, p);
+          } catch {
+            await db.run(
+              "INSERT INTO jobs(id,workspace_id,name,action,status) VALUES(?,?,?,'Sync','Failed')",
+              uid(),
+              wsId,
+              p + " · check credentials and limits",
+            );
+          }
         }
-      }
-  await drain(db, env);
+    await drain(db, env, wsId);
+  }
 }
+
 async function api(req, env) {
   const url = new URL(req.url),
     demo = url.pathname.startsWith("/api/demo/"),
@@ -398,15 +708,22 @@ async function api(req, env) {
       check(false);
     }
     check(d && typeof d === "object" && !Array.isArray(d));
-  } else check(path === "state", "Method not allowed", 405);
-  const session = await hash(
+  } else {
+    check(
+      ["state", "invite/info"].includes(path),
+      "Method not allowed",
+      405,
+    );
+  }
+
+  const rawToken =
     req.headers
       .get("Cookie")
       ?.split(/;\s*/)
       .find((x) => x.startsWith(cookie + "="))
-      ?.slice(cookie.length + 1) || "",
-  );
-  const headers = (token, age) => ({
+      ?.slice(cookie.length + 1) || "";
+  const sessionHash = rawToken ? await sha256(rawToken) : "";
+  const cookieHeader = (token, age) => ({
     "Set-Cookie":
       cookie +
       "=" +
@@ -415,59 +732,204 @@ async function api(req, env) {
       age +
       (secure ? "; Secure" : ""),
   });
-  if (!demo && path === "login") {
-    await limit(
-      db,
-      "login:" + (await hash(req.headers.get("CF-Connecting-IP") || "local")),
-      20,
-      60,
-    );
-    const digest = await hash(str(d.key, 256));
-    let m = await db.get(
-      "SELECT id FROM members WHERE digest=? AND id<>'owner'",
-      digest,
-    );
-    if (
-      !m &&
-      env.OWNER_KEY?.length >= 40 &&
-      digest === (await hash(env.OWNER_KEY))
-    ) {
-      await db.run(
-        "INSERT INTO members VALUES('owner','Owner','Owner',?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
-        digest,
-      );
-      m = await db.get("SELECT id FROM members WHERE digest=?", digest);
-    }
-    check(m, "Invalid access key", 401);
-    const token = key();
-    await db.run(
-      "INSERT INTO sessions VALUES(?,?,?,?)",
-      await hash(token),
-      m.id,
-      now() + 43200,
-      digest,
-    );
-    return json({}, 200, headers(token, 43200));
-  }
-  if (!demo && path === "logout") {
-    await db.run("DELETE FROM sessions WHERE token=?", session);
-    return json({}, 200, headers("", 0));
-  }
-  let me = await db.get(
-    "SELECT m.id,m.name,m.role FROM members m JOIN sessions s ON s.member=m.id WHERE s.token=? AND s.expires>? AND s.digest=m.digest AND (m.id<>? OR m.digest=?)",
-    session,
-    now(),
-    "owner",
-    await hash(env.OWNER_KEY || ""),
-  );
-  check(me, "Sign in to continue", 401);
-  const owner = me.role === "Owner";
 
-  const canDemo = owner && typeof env.demoSpace === "function";
+  if (!demo && path === "invite/info") {
+    const token = str(url.searchParams.get("token") || "", 128);
+    const inv = await db.get(
+      "SELECT i.email,i.role,w.name AS workspaceName FROM invites i JOIN workspaces w ON w.id=i.workspace_id WHERE i.token_hash=? AND i.expires>?",
+      await sha256(token),
+      now(),
+    );
+    check(inv, "Invite is invalid or expired", 404);
+    return json(inv);
+  }
+
+  const ipHash = () =>
+    sha256(req.headers.get("CF-Connecting-IP") || "local");
+
+  if (!demo && path === "signup") {
+    await limit(db, "signup:" + (await ipHash()), 10, 60);
+    const name = str(d.name, 60);
+    const email = emailStr(d.email);
+    const password = passwordStr(d.password);
+    const wsName = str(d.workspaceName, 80);
+    const templateId = pick(d.template || "blank", TEMPLATE_IDS);
+    const locale = pick(d.locale || "en", ["en", "ru"]);
+    const currency = d.currency
+      ? pick(d.currency, CURRENCIES, "Unsupported currency")
+      : undefined;
+    check(
+      !(await db.get("SELECT id FROM users WHERE email=?", email)),
+      "Email is already registered",
+      409,
+    );
+    const userId = uid(),
+      wsId = uid(),
+      token = randomToken(),
+      passwordHash = await hashPassword(password);
+    await db.batch([
+      db.stmt(
+        "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
+        userId,
+        email,
+        name,
+        passwordHash,
+        locale,
+      ),
+      ...createWorkspaceStmts(db, {
+        wsId,
+        userId,
+        name: wsName,
+        templateId,
+        currency,
+        locale,
+      }),
+      db.stmt(
+        "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+        await sha256(token),
+        userId,
+        wsId,
+        now() + 43200,
+      ),
+    ]);
+    return json({ ok: true }, 200, cookieHeader(token, 43200));
+  }
+
+  if (!demo && path === "login") {
+    await limit(db, "login:" + (await ipHash()), 20, 60);
+    const email = emailStr(d.email);
+    const password = str(d.password, 128);
+    const user = await db.get(
+      "SELECT id,password_hash FROM users WHERE email=?",
+      email,
+    );
+    check(
+      user && (await verifyPassword(password, user.password_hash)),
+      "Invalid email or password",
+      401,
+    );
+    const membership = await db.get(
+      "SELECT workspace_id FROM memberships WHERE user_id=? ORDER BY created,rowid LIMIT 1",
+      user.id,
+    );
+    check(membership, "No active workspace access", 403);
+    const token = randomToken();
+    await db.run(
+      "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+      await sha256(token),
+      user.id,
+      membership.workspace_id,
+      now() + 43200,
+    );
+    return json({ ok: true }, 200, cookieHeader(token, 43200));
+  }
+
+  if (!demo && path === "logout") {
+    if (sessionHash)
+      await db.run("DELETE FROM sessions WHERE token_hash=?", sessionHash);
+    return json({}, 200, cookieHeader("", 0));
+  }
+
+  const loadSession = async () =>
+    sessionHash
+      ? db.get(
+          "SELECT u.id,u.email,u.name,u.locale,m.role,m.workspace_id FROM sessions s JOIN users u ON u.id=s.user_id JOIN memberships m ON m.user_id=s.user_id AND m.workspace_id=s.workspace_id WHERE s.token_hash=? AND s.expires>?",
+          sessionHash,
+          now(),
+        )
+      : null;
+
+  if (!demo && path === "invite/accept") {
+    await limit(db, "invite:" + (await ipHash()), 20, 60);
+    const token = str(d.token, 128);
+    const tokenHash = await sha256(token);
+    const inv = await db.get(
+      "SELECT * FROM invites WHERE token_hash=? AND expires>?",
+      tokenHash,
+      now(),
+    );
+    check(inv, "Invite is invalid or expired", 404);
+    const current = await loadSession();
+    if (current) {
+      check(
+        current.email.toLowerCase() === inv.email.toLowerCase(),
+        "Sign in with the invited email address",
+        403,
+      );
+      await db.batch([
+        db.stmt(
+          "INSERT OR IGNORE INTO memberships(id,workspace_id,user_id,role) VALUES(?,?,?,?)",
+          uid(),
+          inv.workspace_id,
+          current.id,
+          inv.role,
+        ),
+        db.stmt("DELETE FROM invites WHERE token_hash=?", tokenHash),
+        db.stmt(
+          "UPDATE sessions SET workspace_id=? WHERE token_hash=?",
+          inv.workspace_id,
+          sessionHash,
+        ),
+      ]);
+      return json({ ok: true });
+    }
+    const existing = await db.get(
+      "SELECT id FROM users WHERE email=?",
+      inv.email.toLowerCase(),
+    );
+    check(!existing, "Account exists. Sign in first to accept this invite.", 401);
+    const userId = uid();
+    const sessionToken = randomToken();
+    const passwordHash = await hashPassword(passwordStr(d.password));
+    const locale = pick(d.locale || "en", ["en", "ru"]);
+    await db.batch([
+      db.stmt(
+        "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
+        userId,
+        inv.email.toLowerCase(),
+        str(d.name, 60),
+        passwordHash,
+        locale,
+      ),
+      db.stmt(
+        "INSERT OR IGNORE INTO memberships(id,workspace_id,user_id,role) VALUES(?,?,?,?)",
+        uid(),
+        inv.workspace_id,
+        userId,
+        inv.role,
+      ),
+      db.stmt("DELETE FROM invites WHERE token_hash=?", tokenHash),
+      db.stmt(
+        "INSERT INTO sessions(token_hash,user_id,workspace_id,expires) VALUES(?,?,?,?)",
+        await sha256(sessionToken),
+        userId,
+        inv.workspace_id,
+        now() + 43200,
+      ),
+    ]);
+    return json({ ok: true }, 200, cookieHeader(sessionToken, 43200));
+  }
+
+  let me = await loadSession();
+  check(me, "Sign in to continue", 401);
+  let wsId = me.workspace_id;
+  let owner = me.role === "Owner";
+
+  const canDemo = typeof env.demoSpace === "function";
   if (demo) {
     check(canDemo, "Demo unavailable", 403);
     check(
-      !["member", "revoke", "profile", "config", "sync"].includes(path),
+      ![
+        "invite",
+        "invite/revoke",
+        "revoke",
+        "profile",
+        "config",
+        "sync",
+        "workspace",
+        "workspace/switch",
+        "workspace/settings",
+      ].includes(path),
       "Disabled in demo mode",
       403,
     );
@@ -475,8 +937,22 @@ async function api(req, env) {
     env = { DB: env.demoSpace(reset) };
     if (reset) return json({});
     db = sql(env);
-    me = { id: "owner", role: "Owner", name: "Mira Chen" };
+    wsId = "demo";
+    me = {
+      id: "demo-owner",
+      email: "mira@demo.local",
+      role: "Owner",
+      name: "Mira Chen",
+      locale: me.locale || "en",
+      workspace_id: "demo",
+    };
+    owner = true;
   }
+
+  const wsRow = await db.get("SELECT * FROM workspaces WHERE id=?", wsId);
+  const ws = parseWorkspace(wsRow);
+  check(ws, "Workspace not found", 404);
+
   if (path === "state") {
     const [
       accounts,
@@ -488,40 +964,86 @@ async function api(req, env) {
       reports,
       chats,
       team,
+      invites,
       config,
       stats,
+      contacts,
+      activity,
+      workspaces,
     ] = await Promise.all([
-      db.all("SELECT * FROM accounts ORDER BY updated DESC,rowid DESC"),
-      db.all("SELECT * FROM deals ORDER BY close_day,rowid DESC"),
-      db.all("SELECT * FROM payments ORDER BY day DESC,rowid DESC"),
       db.all(
-        "SELECT t.*,f.account,f.due,coalesce(f.priority,'Normal') priority FROM tasks t LEFT JOIN followups f ON f.task=t.id ORDER BY t.status='Open' DESC,f.due IS NULL,f.due,t.created DESC,t.rowid DESC",
+        "SELECT * FROM accounts WHERE workspace_id=? ORDER BY updated DESC,rowid DESC",
+        wsId,
       ),
       db.all(
-        "SELECT * FROM jobs ORDER BY status='Pending' DESC,created DESC,rowid DESC LIMIT 300",
-      ),
-      db.all("SELECT * FROM rules ORDER BY rowid DESC"),
-      db.all(
-        "SELECT * FROM reports ORDER BY created DESC,rowid DESC LIMIT 200",
+        "SELECT * FROM deals WHERE workspace_id=? ORDER BY close_day,rowid DESC",
+        wsId,
       ),
       db.all(
-        "SELECT * FROM chats WHERE member=? ORDER BY created DESC,rowid DESC LIMIT 80",
+        "SELECT * FROM payments WHERE workspace_id=? ORDER BY day DESC,rowid DESC",
+        wsId,
+      ),
+      db.all(
+        "SELECT t.*,f.account,f.due,coalesce(f.priority,'Normal') priority FROM tasks t LEFT JOIN followups f ON f.task=t.id AND f.workspace_id=t.workspace_id WHERE t.workspace_id=? ORDER BY t.status='Open' DESC,f.due IS NULL,f.due,t.created DESC,t.rowid DESC",
+        wsId,
+      ),
+      db.all(
+        "SELECT * FROM jobs WHERE workspace_id=? ORDER BY status='Pending' DESC,created DESC,rowid DESC LIMIT 300",
+        wsId,
+      ),
+      db.all(
+        "SELECT * FROM rules WHERE workspace_id=? ORDER BY rowid DESC",
+        wsId,
+      ),
+      db.all(
+        "SELECT * FROM reports WHERE workspace_id=? ORDER BY created DESC,rowid DESC LIMIT 200",
+        wsId,
+      ),
+      db.all(
+        "SELECT * FROM chats WHERE workspace_id=? AND member=? ORDER BY created DESC,rowid DESC LIMIT 80",
+        wsId,
         me.id,
       ),
-      owner ? db.all("SELECT id,name,role FROM members") : [],
-      db.get("SELECT * FROM config WHERE id=1"),
-      overview(db),
+      owner
+        ? db.all(
+            "SELECT u.id,u.name,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.workspace_id=? ORDER BY m.role='Owner' DESC,u.name",
+            wsId,
+          )
+        : [],
+      owner && !demo
+        ? db.all(
+            "SELECT token_hash,email,role,expires,created FROM invites WHERE workspace_id=? AND expires>? ORDER BY created DESC",
+            wsId,
+            now(),
+          )
+        : [],
+      db.get("SELECT * FROM config WHERE workspace_id=?", wsId),
+      overview(db, wsId),
+      db.all(
+        "SELECT * FROM contacts WHERE workspace_id=? ORDER BY name",
+        wsId,
+      ),
+      db.all(
+        "SELECT * FROM activity WHERE workspace_id=? ORDER BY created DESC,rowid DESC",
+        wsId,
+      ),
+      demo
+        ? [{ id: "demo", name: ws.name, role: "Owner" }]
+        : db.all(
+            "SELECT w.id,w.name,w.currency,m.role FROM memberships m JOIN workspaces w ON w.id=m.workspace_id WHERE m.user_id=? ORDER BY m.created,m.rowid",
+            me.id,
+          ),
     ]);
     return json({
-      me,
+      me: { id: me.id, name: me.name, email: me.email, role: me.role, locale: me.locale },
+      workspace: ws,
+      workspaces,
       demo,
       canDemo,
-      contacts: await db.all("SELECT * FROM contacts ORDER BY name"),
-      activity: await db.all(
-        "SELECT * FROM activity ORDER BY created DESC,rowid DESC",
-      ),
-      accounts,
-      deals,
+      contacts,
+      activity,
+      accounts: accounts.map((a) => ({ ...a, meta: JSON.parse(a.meta || "{}") })),
+      deals: deals.map((t) => ({ ...t, meta: JSON.parse(t.meta || "{}") })),
       payments,
       tasks,
       jobs,
@@ -529,7 +1051,8 @@ async function api(req, env) {
       reports,
       chats,
       team,
-      config,
+      invites,
+      config: config || { workspace_id: wsId, weekly: 0, sync: 0 },
       stats,
       features: features(env),
       canConnect: owner && !!env.vault,
@@ -537,16 +1060,63 @@ async function api(req, env) {
       stripeTest: !!env.STRIPE_KEY?.startsWith("rk_test_"),
     });
   }
+
   if (path === "profile") {
+    const name = d.name !== undefined ? str(d.name, 60) : me.name;
+    const locale = d.locale !== undefined ? pick(d.locale, ["en", "ru"]) : me.locale;
     await db.run(
-      "UPDATE members SET name=? WHERE id=?",
-      str(d.name, 60),
+      "UPDATE users SET name=?,locale=? WHERE id=?",
+      name,
+      locale,
       me.id,
     );
     return json({});
   }
+
+  if (path === "workspace/switch") {
+    const target = str(d.workspaceId, 80);
+    const ok = await db.get(
+      "SELECT id FROM memberships WHERE workspace_id=? AND user_id=?",
+      target,
+      me.id,
+    );
+    check(ok, "Workspace access denied", 403);
+    await db.run(
+      "UPDATE sessions SET workspace_id=? WHERE token_hash=?",
+      target,
+      sessionHash,
+    );
+    return json({});
+  }
+
+  if (path === "workspace") {
+    const wsName = str(d.name, 80);
+    const templateId = pick(d.template || "blank", TEMPLATE_IDS);
+    const currency = d.currency
+      ? pick(d.currency, CURRENCIES, "Unsupported currency")
+      : undefined;
+    const newWsId = uid();
+    await db.batch([
+      ...createWorkspaceStmts(db, {
+        wsId: newWsId,
+        userId: me.id,
+        name: wsName,
+        templateId,
+        currency,
+        locale: me.locale || "en",
+      }),
+      db.stmt(
+        "UPDATE sessions SET workspace_id=? WHERE token_hash=?",
+        newWsId,
+        sessionHash,
+      ),
+    ]);
+    return json({ id: newWsId });
+  }
+
   check(me.role !== "Viewer", "Read-only access", 403);
-  const id = d.id ? str(d.id) : uid();
+  const id = d.id ? str(d.id, 80) : uid();
+
   if (path === "import") {
     check(
       Array.isArray(d.rows) && d.rows.length > 0 && d.rows.length <= 200,
@@ -559,8 +1129,9 @@ async function api(req, env) {
           "Invalid CSV row",
         );
         return db.stmt(
-          "INSERT INTO accounts(id,name,email,health,notes,source) VALUES(?,?,?,?,?,'CSV')",
+          "INSERT INTO accounts(id,workspace_id,name,email,health,notes,meta,source) VALUES(?,?,?,?,?,?,'{}','CSV')",
           uid(),
+          wsId,
           str(row[0]),
           str(row[1], 160, true),
           row[2] === "" ? null : integer(+row[2], 100),
@@ -568,76 +1139,93 @@ async function api(req, env) {
         );
       }),
     );
-    await drain(db, env);
+    await drain(db, env, wsId);
   } else if (path === "account") {
+    const health =
+      d.health === null || d.health === undefined || d.health === ""
+        ? null
+        : integer(d.health, 100);
+    const meta = validateMeta(d.meta, ws.fields.account);
     const fields = [
       str(d.name),
       str(d.email || "", 160, true),
-      integer(d.health, 100),
+      health,
       str(d.notes || "", 2000, true),
+      meta,
     ];
     if (d.id) {
       const result = await db.run(
-        "UPDATE accounts SET name=?,email=?,health=?,notes=?,updated=unixepoch(),version=version+1 WHERE id=? AND version=?",
+        "UPDATE accounts SET name=?,email=?,health=?,notes=?,meta=?,updated=unixepoch(),version=version+1 WHERE id=? AND workspace_id=? AND version=?",
         ...fields,
         id,
+        wsId,
         integer(d.version, 1e9),
       );
-      check(result.meta.changes, "Account changed. Refresh first.", 409);
+      check(result.meta.changes, "Account changed or not found. Refresh first.", 409);
     } else
       await db.run(
-        "INSERT INTO accounts(id,name,email,health,notes,source) VALUES(?,?,?,?,?,'Manual')",
+        "INSERT INTO accounts(id,workspace_id,name,email,health,notes,meta,source) VALUES(?,?,?,?,?,?,?,'Manual')",
         id,
+        wsId,
         ...fields,
       );
-    await drain(db, env);
+    await drain(db, env, wsId);
   } else if (path === "deal") {
+    const stageIds = ws.stages.map((s) => s.id);
+    const meta = validateMeta(d.meta, ws.fields.deal);
     const values = [
       str(d.account),
       str(d.name),
       integer(d.cents, 99999999999),
-      pick(d.stage, ["Lead", "Qualified", "Proposal", "Won", "Lost"]),
+      pick(d.stage, stageIds, "Invalid pipeline stage"),
       str(d.close_day),
+      meta,
     ];
     check(
-      await db.get("SELECT id FROM accounts WHERE id=?", values[0]),
+      await db.get(
+        "SELECT id FROM accounts WHERE id=? AND workspace_id=?",
+        values[0],
+        wsId,
+      ),
       "Select a valid account",
     );
-    check(
-      /^\d{4}-\d{2}-\d{2}$/.test(d.close_day) &&
-        Number.isFinite(Date.parse(d.close_day)) &&
-        new Date(d.close_day).toISOString().slice(0, 10) === d.close_day,
-    );
+    check(validDate(d.close_day), "Invalid close date");
     if (d.id) {
-      let result = await db.run(
-        "UPDATE deals SET account=?,name=?,cents=?,stage=?,close_day=?,version=version+1 WHERE id=? AND version=?",
+      const result = await db.run(
+        "UPDATE deals SET account=?,name=?,cents=?,stage=?,close_day=?,meta=?,version=version+1 WHERE id=? AND workspace_id=? AND version=?",
         ...values,
         id,
+        wsId,
         integer(d.version, 1e9),
       );
-      check(result.meta.changes, "Deal changed. Refresh first.", 409);
+      check(result.meta.changes, "Deal changed or not found. Refresh first.", 409);
     } else
       await db.run(
-        "INSERT INTO deals(id,account,name,cents,stage,close_day) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO deals(id,workspace_id,account,name,cents,stage,close_day,meta) VALUES(?,?,?,?,?,?,?,?)",
         id,
+        wsId,
         ...values,
       );
   } else if (path === "payment") {
     check(
-      /^\d{4}-\d\d-\d\d$/.test(d.day) &&
-        Number.isFinite(Date.parse(d.day)) &&
-        new Date(d.day).toISOString().slice(0, 10) === d.day &&
-        d.day <= new Date().toISOString().slice(0, 10),
+      validDate(d.day) && d.day <= new Date().toISOString().slice(0, 10),
+      "Invalid payment date",
     );
     check(
-      await db.get("SELECT id FROM accounts WHERE id=?", str(d.account)),
+      await db.get(
+        "SELECT id FROM accounts WHERE id=? AND workspace_id=?",
+        str(d.account),
+        wsId,
+      ),
       "Select an account",
     );
     await db.run(
-      "INSERT INTO payments VALUES(?,?,?,?,'Manual',?)",
+      "INSERT INTO payments(id,workspace_id,account,cents,currency,day,source,memo) VALUES(?,?,?,?,?,?,'Manual',?)",
       uid(),
+      wsId,
       d.account,
       integer(d.cents, 99999999999, 1),
+      ws.currency,
       d.day,
       str(d.memo || "", 160, true),
     );
@@ -646,7 +1234,11 @@ async function api(req, env) {
     if (account || path !== "task")
       check(
         account &&
-          (await db.get("SELECT id FROM accounts WHERE id=?", account)),
+          (await db.get(
+            "SELECT id FROM accounts WHERE id=? AND workspace_id=?",
+            account,
+            wsId,
+          )),
         "Account not found",
         404,
       );
@@ -659,18 +1251,26 @@ async function api(req, env) {
         str(d.phone || "", 50, true),
       ];
       check(fields[3] || fields[4], "Provide a phone number or email");
-      if (d.id)
-        await db.run(
-          "UPDATE contacts SET account=?,name=?,position=?,email=?,phone=? WHERE id=?",
+      if (d.id) {
+        const res = await db.run(
+          "UPDATE contacts SET account=?,name=?,position=?,email=?,phone=? WHERE id=? AND workspace_id=?",
           ...fields,
           id,
+          wsId,
         );
-      else
-        await db.run("INSERT INTO contacts VALUES(?,?,?,?,?,?)", id, ...fields);
+        check(res.meta.changes, "Contact not found", 404);
+      } else
+        await db.run(
+          "INSERT INTO contacts(id,workspace_id,account,name,position,email,phone) VALUES(?,?,?,?,?,?,?)",
+          id,
+          wsId,
+          ...fields,
+        );
     } else if (path === "activity") {
       await db.run(
-        "INSERT INTO activity(id,account,kind,body,author) VALUES(?,?,?,?,?)",
+        "INSERT INTO activity(id,workspace_id,account,kind,body,author) VALUES(?,?,?,?,?,?)",
         uid(),
+        wsId,
         account,
         pick(d.kind, ["Email", "Call", "Meeting", "Note"]),
         str(d.body, 2000),
@@ -678,51 +1278,58 @@ async function api(req, env) {
       );
     } else {
       const due = d.due || null;
-      check(
-        !due ||
-          (typeof due === "string" &&
-            /^\d{4}-\d{2}-\d{2}$/.test(due) &&
-            Number.isFinite(Date.parse(due)) &&
-            new Date(due).toISOString().slice(0, 10) === due),
-        "Invalid due date",
-      );
+      check(!due || validDate(due), "Invalid due date");
       if (d.id)
         check(
-          await db.get("SELECT id FROM tasks WHERE id=?", id),
+          await db.get(
+            "SELECT id FROM tasks WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          ),
           "Task not found",
           404,
         );
       await db.batch([
         d.id
-          ? db.stmt("UPDATE tasks SET name=? WHERE id=?", str(d.name, 300), id)
-          : db.stmt(
-              "INSERT INTO tasks(id,name) VALUES(?,?)",
+          ? db.stmt(
+              "UPDATE tasks SET name=? WHERE id=? AND workspace_id=?",
+              str(d.name, 300),
               id,
+              wsId,
+            )
+          : db.stmt(
+              "INSERT INTO tasks(id,workspace_id,name) VALUES(?,?,?)",
+              id,
+              wsId,
               str(d.name, 300),
             ),
         db.stmt(
-          "INSERT OR REPLACE INTO followups VALUES(?,?,?,?)",
+          "INSERT OR REPLACE INTO followups(task,workspace_id,account,due,priority) VALUES(?,?,?,?,?)",
           id,
+          wsId,
           account,
           due,
           pick(d.priority || "Normal", ["Normal", "High"]),
         ),
       ]);
     }
-  } else if (path === "status")
-    await db.run(
-      "UPDATE tasks SET status=? WHERE id=?",
+  } else if (path === "status") {
+    const res = await db.run(
+      "UPDATE tasks SET status=? WHERE id=? AND workspace_id=?",
       pick(d.status, ["Open", "Done"]),
       id,
+      wsId,
     );
-  else if (path === "report") await report(db, uid(), str(d.name));
+    check(res.meta.changes, "Task not found", 404);
+  } else if (path === "report") await report(db, wsId, uid(), str(d.name));
   else if (path === "ask") {
-    await limit(db, "ask:" + me.id, 30, 3600);
+    await limit(db, "ask:" + wsId + ":" + me.id, 30, 3600);
     const q = str(d.q, 1500),
-      answer = demo ? await sampleAnswer(db, q) : await ai(env, db, q);
+      answer = demo ? await sampleAnswer(db, wsId, ws, q) : await ai(env, db, wsId, q);
     await db.run(
-      "INSERT INTO chats(id,member,question,answer) VALUES(?,?,?,?)",
+      "INSERT INTO chats(id,workspace_id,member,question,answer) VALUES(?,?,?,?,?)",
       uid(),
+      wsId,
       me.id,
       q,
       answer,
@@ -730,58 +1337,165 @@ async function api(req, env) {
   } else {
     check(owner, "Owner access required", 403);
     switch (path) {
+      case "workspace/settings": {
+        const name = str(d.name, 80);
+        const currency = pick(d.currency, CURRENCIES, "Unsupported currency");
+        const stages = validateStages(d.stages);
+        const fields = validateFields(d.fields);
+        const allowed = new Set(stages.map((s) => s.id));
+        const usedStages = await db.all(
+          "SELECT DISTINCT stage FROM deals WHERE workspace_id=?",
+          wsId,
+        );
+        for (const row of usedStages)
+          check(
+            allowed.has(row.stage),
+            "Move deals before deleting stage: " + row.stage,
+            409,
+          );
+        await db.run(
+          "UPDATE workspaces SET name=?,currency=?,stages_json=?,fields_json=? WHERE id=?",
+          name,
+          currency,
+          JSON.stringify(stages),
+          JSON.stringify(fields),
+          wsId,
+        );
+        break;
+      }
       case "connection":
-        await limit(db, "connection", 30, 60);
+        await limit(db, "connection:" + wsId, 30, 60);
         await connection(env, d);
         break;
-      case "member": {
-        const token = key();
-        await db.run(
-          "INSERT INTO members VALUES(?,?,?,?)",
-          uid(),
-          str(d.name, 60),
-          pick(d.role, ["Editor", "Viewer"]),
-          await hash(token),
+      case "invite": {
+        const email = emailStr(d.email);
+        const role = pick(d.role, ["Editor", "Viewer"]);
+        const already = await db.get(
+          "SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.workspace_id=? AND u.email=?",
+          wsId,
+          email,
         );
-        return json({ key: token });
+        check(!already, "User is already a member", 409);
+        const token = randomToken();
+        await db.run(
+          "INSERT INTO invites(token_hash,workspace_id,email,role,expires,created_by) VALUES(?,?,?,?,?,?)",
+          await sha256(token),
+          wsId,
+          email,
+          role,
+          now() + 7 * 86400,
+          me.id,
+        );
+        return json({ token, url: url.origin + "/invite/" + token });
       }
-      case "revoke":
-        check(id !== "owner");
+      case "invite/revoke": {
+        const tokenHash = str(d.tokenHash, 128);
+        await db.run(
+          "DELETE FROM invites WHERE token_hash=? AND workspace_id=?",
+          tokenHash,
+          wsId,
+        );
+        break;
+      }
+      case "revoke": {
+        check(id !== me.id, "Cannot revoke your own access");
+        const target = await db.get(
+          "SELECT role FROM memberships WHERE workspace_id=? AND user_id=?",
+          wsId,
+          id,
+        );
+        check(target, "Member not found", 404);
+        check(target.role !== "Owner", "Cannot revoke workspace owner", 403);
         await db.batch([
-          db.stmt("DELETE FROM members WHERE id=?", id),
-          db.stmt("DELETE FROM sessions WHERE member=?", id),
-          db.stmt("DELETE FROM chats WHERE member=?", id),
+          db.stmt(
+            "DELETE FROM memberships WHERE workspace_id=? AND user_id=?",
+            wsId,
+            id,
+          ),
+          db.stmt(
+            "DELETE FROM sessions WHERE workspace_id=? AND user_id=?",
+            wsId,
+            id,
+          ),
+          db.stmt(
+            "DELETE FROM chats WHERE workspace_id=? AND member=?",
+            wsId,
+            id,
+          ),
         ]);
         break;
+      }
       case "delete":
         if (d.kind === "payment")
           await db.run(
-            "DELETE FROM payments WHERE id=? AND source='Manual'",
+            "DELETE FROM payments WHERE id=? AND workspace_id=? AND source='Manual'",
             id,
+            wsId,
           );
         else if (d.kind === "account")
           await db.batch([
-            db.stmt("UPDATE payments SET account=NULL WHERE account=?", id),
             db.stmt(
-              "UPDATE deals SET account=NULL,version=version+1 WHERE account=?",
+              "UPDATE payments SET account=NULL WHERE account=? AND workspace_id=?",
               id,
+              wsId,
             ),
-            db.stmt("DELETE FROM contacts WHERE account=?", id),
-            db.stmt("DELETE FROM activity WHERE account=?", id),
-            db.stmt("UPDATE followups SET account=NULL WHERE account=?", id),
-            db.stmt("DELETE FROM accounts WHERE id=?", id),
+            db.stmt(
+              "UPDATE deals SET account=NULL,version=version+1 WHERE account=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
+            db.stmt(
+              "DELETE FROM contacts WHERE account=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
+            db.stmt(
+              "DELETE FROM activity WHERE account=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
+            db.stmt(
+              "UPDATE followups SET account=NULL WHERE account=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
+            db.stmt(
+              "DELETE FROM accounts WHERE id=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
           ]);
         else if (d.kind === "contact")
-          await db.run("DELETE FROM contacts WHERE id=?", id);
+          await db.run(
+            "DELETE FROM contacts WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
         else if (d.kind === "task")
           await db.batch([
-            db.stmt("DELETE FROM followups WHERE task=?", id),
-            db.stmt("DELETE FROM tasks WHERE id=?", id),
+            db.stmt(
+              "DELETE FROM followups WHERE task=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
+            db.stmt(
+              "DELETE FROM tasks WHERE id=? AND workspace_id=?",
+              id,
+              wsId,
+            ),
           ]);
         else if (d.kind === "deal")
-          await db.run("DELETE FROM deals WHERE id=?", id);
+          await db.run(
+            "DELETE FROM deals WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
         else if (d.kind === "rule")
-          await db.run("DELETE FROM rules WHERE id=?", id);
+          await db.run(
+            "DELETE FROM rules WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
         else check(false);
         break;
       case "rule": {
@@ -790,46 +1504,74 @@ async function api(req, env) {
           action !== "Slack" || features(env).Slack,
           "Configure Slack first",
         );
-        await db.run(
-          "INSERT INTO rules(id,name,event,threshold,action,review) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,event=excluded.event,threshold=excluded.threshold,action=excluded.action,review=excluded.review",
-          id,
-          str(d.name),
-          pick(d.event, ["Created", "Decline"]),
-          integer(d.threshold, 101, 1),
-          action,
-          action === "Slack" ? 1 : integer(d.review, 1),
-        );
+        if (d.id) {
+          const existing = await db.get(
+            "SELECT id FROM rules WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
+          check(existing, "Rule not found", 404);
+          await db.run(
+            "UPDATE rules SET name=?,event=?,threshold=?,action=?,review=? WHERE id=? AND workspace_id=?",
+            str(d.name),
+            pick(d.event, ["Created", "Decline"]),
+            integer(d.threshold, 101, 1),
+            action,
+            action === "Slack" ? 1 : integer(d.review, 1),
+            id,
+            wsId,
+          );
+        } else {
+          await db.run(
+            "INSERT INTO rules(id,workspace_id,name,event,threshold,action,review) VALUES(?,?,?,?,?,?,?)",
+            id,
+            wsId,
+            str(d.name),
+            pick(d.event, ["Created", "Decline"]),
+            integer(d.threshold, 101, 1),
+            action,
+            action === "Slack" ? 1 : integer(d.review, 1),
+          );
+        }
         break;
       }
-      case "toggle":
-        await db.run("UPDATE rules SET active=1-active WHERE id=?", id);
+      case "toggle": {
+        const res = await db.run(
+          "UPDATE rules SET active=1-active WHERE id=? AND workspace_id=?",
+          id,
+          wsId,
+        );
+        check(res.meta.changes, "Rule not found", 404);
         break;
+      }
       case "decision": {
         const state = pick(d.status, ["Rejected", "Queued"]);
         const result = await db.run(
-          "UPDATE jobs SET status=?,actor=? WHERE id=? AND status IN ('Pending','Failed') AND action<>'Sync'",
+          "UPDATE jobs SET status=?,actor=? WHERE id=? AND workspace_id=? AND status IN ('Pending','Failed') AND action<>'Sync'",
           state,
           me.name,
           id,
+          wsId,
         );
         check(result.meta.changes, "Already handled", 409);
-        if (state === "Queued") await execute(db, env, id);
+        if (state === "Queued") await execute(db, env, wsId, id);
         break;
       }
       case "sync":
-        await limit(db, "sync", 15, 3600);
-        await sync(db, env, pick(d.provider, ["Stripe", "HubSpot"]));
-        await drain(db, env);
+        await limit(db, "sync:" + wsId, 15, 3600);
+        await sync(db, env, wsId, pick(d.provider, ["Stripe", "HubSpot"]));
+        await drain(db, env, wsId);
         break;
       case "config":
         await db.run(
-          "UPDATE config SET weekly=?,sync=? WHERE id=1",
+          "INSERT INTO config(workspace_id,weekly,sync) VALUES(?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET weekly=excluded.weekly,sync=excluded.sync",
+          wsId,
           integer(d.weekly, 1),
           integer(d.sync, 1),
         );
         break;
       case "drain":
-        await drain(db, env);
+        await drain(db, env, wsId);
         break;
       default:
         check(false, "Unknown action", 404);
@@ -837,11 +1579,16 @@ async function api(req, env) {
   }
   return json({});
 }
+
 export default {
   scheduled: (_event, env, ctx) => ctx.waitUntil(schedule(env)),
   async fetch(req, env) {
-    if (!new URL(req.url).pathname.startsWith("/api/"))
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/api/")) {
+      if (url.pathname.startsWith("/invite/"))
+        return env.ASSETS.fetch(new Request(new URL("/", url)));
       return env.ASSETS.fetch(req);
+    }
     try {
       return await api(req, env);
     } catch (e) {
@@ -857,11 +1604,12 @@ export default {
   },
 };
 
-async function sampleAnswer(db, q) {
-  const s = await overview(db);
+async function sampleAnswer(db, wsId, ws, q) {
+  const s = await overview(db, wsId);
   if (/risk|health|риск/i.test(q)) {
     const list = await db.all(
-      "SELECT name,health FROM accounts WHERE health<60 ORDER BY health LIMIT 8",
+      "SELECT name,health FROM accounts WHERE workspace_id=? AND health<60 ORDER BY health LIMIT 8",
+      wsId,
     );
     return (
       s.risk +
@@ -870,19 +1618,29 @@ async function sampleAnswer(db, q) {
     );
   }
   if (/deal|pipeline|сделк/i.test(q)) {
+    const closed = ws.stages
+      .filter((st) => st.kind !== "open")
+      .map((st) => "'" + st.id.replace(/[^a-z0-9_-]/g, "") + "'")
+      .join(",");
     const x = await db.get(
-      "SELECT count(*) n,coalesce(sum(cents),0) value FROM deals WHERE stage NOT IN ('Won','Lost')",
+      "SELECT count(*) n,coalesce(sum(cents),0) value FROM deals WHERE workspace_id=?" +
+        (closed ? " AND stage NOT IN (" + closed + ")" : ""),
+      wsId,
     );
     return (
       x.n +
-      " open deals worth $" +
+      " open deals worth " +
       (x.value / 100).toLocaleString("en-US") +
+      " " +
+      ws.currency +
       "."
     );
   }
   return (
-    "Last 30 days: $" +
+    "Last 30 days: " +
     (s.last30Cents / 100).toLocaleString("en-US") +
+    " " +
+    ws.currency +
     " in payments. " +
     s.accounts +
     " accounts, " +

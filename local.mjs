@@ -1,10 +1,10 @@
 import { seedDemo } from "./demo.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import worker, { schedule } from "./worker.mjs";
+
 export function database(path = ":memory:") {
   const db = new DatabaseSync(path);
   db.exec(readFileSync(new URL("schema.sql", import.meta.url), "utf8"));
@@ -35,6 +35,7 @@ export function database(path = ":memory:") {
     close: () => db.close(),
   };
 }
+
 export function server(env, port) {
   let sample;
   const localEnv = {
@@ -82,7 +83,10 @@ export function server(env, port) {
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
       }
-      const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const file =
+        url.pathname === "/" || url.pathname.startsWith("/invite/")
+          ? "index.html"
+          : url.pathname.slice(1);
       if (!/^[a-z0-9.-]+\.(js|html|css|svg|woff2)$/.test(file)) {
         res.writeHead(404).end();
         return;
@@ -108,25 +112,18 @@ export function server(env, port) {
   service.on("close", () => sample?.close());
   return service;
 }
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.chdir(fileURLToPath(new URL(".", import.meta.url)));
   process.umask(0o077);
   mkdirSync(".data", { recursive: true });
-  if (!existsSync(".data/owner.key"))
-    writeFileSync(".data/owner.key", randomBytes(32).toString("hex"), {
-      flag: "wx",
-    });
   if (existsSync(".dev.vars")) process.loadEnvFile(".dev.vars");
   const env = {
     ...process.env,
-    OWNER_KEY: readFileSync(".data/owner.key", "utf8").trim(),
     DB: database(".data/crm.sqlite"),
   };
   server(env, 8789).listen(8789, "127.0.0.1", () => {
-    console.log(
-      "BLACK CRM · http://127.0.0.1:8789\nOwner key file: .data/owner.key",
-    );
-    if (process.stdout.isTTY) console.log("Private access key:", env.OWNER_KEY);
+    console.log("BLACK CRM · http://127.0.0.1:8789");
     const tick = () =>
       schedule(env).catch(() => console.error("Scheduled run failed"));
     tick();

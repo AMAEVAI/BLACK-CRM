@@ -1,15 +1,17 @@
 const $ = (q) => document.querySelector(q),
   app = $("#app"),
-  modal = $("dialog");
-const names = [
-  "Briefing",
-  "Insights",
-  "Metrics",
-  "Ask Black",
-  "Agents",
-  "Automations",
-  "Reports",
-  "Settings",
+  modal = $("dialog"),
+  t = (k, v) => window.I18N.t(k, v);
+
+const slugs = [
+  "briefing",
+  "insights",
+  "metrics",
+  "ask-black",
+  "agents",
+  "automations",
+  "reports",
+  "settings",
 ];
 const icons = [
   "house",
@@ -29,36 +31,46 @@ const colors = {
   blue: "#6595ff",
   purple: "#8a70ff",
 };
+const CURRENCIES = ["USD", "EUR", "GBP", "RUB", "KZT", "AED"];
+const TEMPLATE_IDS = ["agency", "saas", "ecommerce", "blank"];
+
+const pageName = (i) => t("nav_" + i);
 const esc = (v) =>
-  String(v)
+  String(v ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 const num = (n) =>
-    Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 }),
-  money = (n) => "$" + num(n);
+  Number(n).toLocaleString(I18N.get() === "ru" ? "ru-RU" : "en-US", {
+    maximumFractionDigits: 2,
+  });
+const money = (cents, cur = db?.workspace?.currency || "USD") =>
+  I18N.money(cents, cur);
+const usd = (cents, cur) => money(cents, cur);
+
 const I = (name, size = 16) =>
   `<i data-lucide="${name}" width="${size}" height="${size}"></i>`;
 const B = (text, action, icon = "", cls = "", title = "") =>
-  `<button type="button" class="${cls}" data-a="${action}" ${title ? 'title="' + title + '" aria-label="' + title + '"' : ""}>${icon ? I(icon) : ""}${text}</button>`;
-const link = (a, t = "Details") => B("", a, "arrow-up-right", "square", t);
-const head = (t, a = "", sub = "") =>
-  `<div class="row"><div><h3>${t}</h3>${sub ? `<small>${sub}</small>` : ""}</div><div class="tools">${a}</div></div>`;
-const card = (t, body, a = "", sub = "", cls = "") =>
-  `<section class="${cls}">${t ? head(t, a, sub) : ""}${body}</section>`;
+  `<button type="button" class="${cls}" data-a="${action}" ${title ? 'title="' + esc(title) + '" aria-label="' + esc(title) + '"' : ""}>${icon ? I(icon) : ""}${text}</button>`;
+const link = (a, title = "Details") => B("", a, "arrow-up-right", "square", title);
+const head = (title, a = "", sub = "") =>
+  `<div class="row"><div><h3>${title}</h3>${sub ? `<small>${sub}</small>` : ""}</div><div class="tools">${a}</div></div>`;
+const card = (title, body, a = "", sub = "", cls = "") =>
+  `<section class="${cls}">${title ? head(title, a, sub) : ""}${body}</section>`;
 const pill = (v, c = "") =>
-  `<span class="pill ${c || { Done: "green", Running: "purple", "Needs approval": "orange", Error: "red", Risk: "red", Opportunity: "green", Anomaly: "orange", Trend: "blue", "Needs action": "purple", Approved: "green", Ready: "green", Scheduled: "blue" }[v] || ""}">${esc(v)}</span>`;
+  `<span class="pill ${c || { Done: "green", Running: "purple", Pending: "orange", Failed: "red", Risk: "red", Rejected: "red", Ready: "green", Live: "green" }[v] || ""}">${esc(v)}</span>`;
 const toggle = (on, a) =>
   B("", a, "", "switch " + (on ? "on" : ""), on ? "Disable" : "Enable");
 const avatar = () =>
   `<span class="avatar">${esc(
-    db.name
+    (db?.name || "?")
       .split(" ")
-      .map((s) => s[0])
+      .map((s) => s[0] || "")
       .join("")
-      .slice(0, 2),
+      .slice(0, 2)
+      .toUpperCase(),
   )}</span>`;
 const list = (items, selected, action) =>
   items
@@ -69,29 +81,40 @@ const list = (items, selected, action) =>
 const field = (label, key, v = "", type = "text", extra = "") =>
   `<label>${label}<input required name="${key}" type="${type}" value="${esc(v)}" ${extra}></label>`;
 const refresh = () => lucide.createIcons({ attrs: { "stroke-width": 1.65 } });
+const langSwitch = () =>
+  `<span class="lang-toggle">${B("EN", "lang:en", "", I18N.get() === "en" ? "active" : "")}${B("RU", "lang:ru", "", I18N.get() === "ru" ? "active" : "")}</span>`;
+
 let timer;
-function toast(t) {
-  $("#toast").textContent = t;
+function toast(text) {
+  $("#toast").textContent = text;
   clearTimeout(timer);
   timer = setTimeout(() => ($("#toast").textContent = ""), 3200);
 }
-function popup(title, body, cb, ok = "Save") {
+
+function popup(title, body, cb, ok = t("save")) {
   modal.innerHTML =
-    head(esc(title), B("", "close", "x", "square", "Close")) +
-    (cb ? `<form>${body}<button class="dark">${ok}</button></form>` : body);
+    head(esc(title), B("", "close", "x", "square", t("close"))) +
+    (cb
+      ? `<form>${body}<button class="dark">${esc(ok)}</button></form>`
+      : body);
   modal.showModal();
   modal.scrollTop = 0;
   refresh();
   if (cb)
     modal.querySelector("form").onsubmit = (e) => {
       e.preventDefault();
-      const data = Object.fromEntries(new FormData(e.target));
+      const form = e.target;
+      const data = Object.fromEntries(new FormData(form));
+      form.querySelectorAll('input[type="checkbox"]').forEach((el) => {
+        data[el.name] = el.checked;
+      });
       modal.close();
-      guard(() => cb(data));
+      guard(() => cb(data, form));
     };
 }
+
 function download(name, data) {
-  let a = document.createElement("a");
+  const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data]));
   a.download = name;
   a.click();
@@ -99,14 +122,14 @@ function download(name, data) {
 }
 function csv(data) {
   download(
-    "black.csv",
+    "black-crm.csv",
     data
       .map((row) =>
         row
           .map(
             (v) =>
               '"' +
-              String(v)
+              String(v ?? "")
                 .replace(/^[=+@\-]/, "'$&")
                 .replaceAll('"', '""') +
               '"',
@@ -118,7 +141,14 @@ function csv(data) {
 }
 
 let taskFilter = "Open",
-  dragDeal = null;
+  dragDeal = null,
+  authMode = "login",
+  signupTpl = "agency",
+  inviteToken = location.pathname.startsWith("/invite/")
+    ? location.pathname.slice(8).split("/")[0]
+    : "",
+  inviteInfo = null;
+
 let db,
   owner,
   write,
@@ -131,25 +161,72 @@ let db,
   chat = 0,
   query = "",
   busy = false;
+
 const today = (ago = 0) =>
   new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
-const when = (t) => new Date(t * 1000).toLocaleString();
-const usd = (n) => money(n / 100);
+const when = (ts) =>
+  new Date(ts * 1000).toLocaleString(I18N.get() === "ru" ? "ru-RU" : "en-US");
 const empty = (text, action = "") =>
   `<div class="empty">${I("layers", 26)}<p>${text}</p>${action}</div>`;
-const control = (t, a, i, c = "") => (write ? B(t, a, i, c) : "");
+const control = (txt, a, i, c = "") => (write ? B(txt, a, i, c) : "");
 const admin = (...args) => (owner ? B(...args) : "");
-function login(message = "") {
+const stagesList = () => db?.workspace?.stages || [];
+const stageById = (id) =>
+  stagesList().find((s) => s.id === id) || {
+    id,
+    name: id,
+    kind: "open",
+    color: "purple",
+  };
+const fieldDefs = (entity) => db?.workspace?.fields?.[entity] || [];
+
+function templateCards(selected) {
+  return `<div class="tpl-grid">${TEMPLATE_IDS.map((id) =>
+    B(
+      `<b>${esc(t("tpl_" + id))}</b><small>${esc(t("tpl_" + id + "_desc"))}</small>`,
+      "picktpl:" + id,
+      "",
+      "tpl-card" + (selected === id ? " chosen" : ""),
+    ),
+  ).join("")}</div>`;
+}
+
+function showInvite(message = "") {
   db = null;
   modal.close();
-  app.innerHTML = `<div class="login"><section><img src="black.svg" width="46" alt="BLACK"><h1>BLACK CRM</h1><p>Sign in to your private workspace.</p><form id="login"><input type="hidden" name="username" value="black" autocomplete="username">${field("Access key", "key", "", "password", 'autocomplete="current-password"')}<button class="dark">Sign in ${I("arrow-right")}</button></form><p id="error">${esc(message)}</p><small>Use the key issued by your workspace owner.</small></section></div>`;
+  if (!inviteInfo) {
+    app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>${esc(t("invite_title"))}</h1><p id="error">${esc(message || t("invite_invalid"))}</p>${B(esc(t("sign_in")), "clearinvite", "arrow-right", "dark")}</section></div>`;
+    refresh();
+    return;
+  }
+  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>${esc(t("invite_title"))}</h1><p>${esc(t("invite_sub", { workspace: inviteInfo.workspaceName, role: inviteInfo.role }))}</p><form id="inviteForm">${field(t("email"), "email", inviteInfo.email, "email", "disabled")}${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}<button class="dark">${esc(t("invite_accept"))} ${I("arrow-right")}</button></form><p id="error">${esc(message)}</p><small>${esc(t("invite_login_hint"))}</small>${B(esc(t("sign_in")), "authmode:login", "", "plain")}</section></div>`;
   refresh();
 }
+
+function login(message = "") {
+  if (inviteToken && inviteInfo && authMode === "invite") {
+    showInvite(message);
+    return;
+  }
+  db = null;
+  modal.close();
+  const isSignup = authMode === "signup";
+  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", isSignup ? "" : "active")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}</div>${
+    isSignup
+      ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80"')}${select(t("currency"), "currency", CURRENCIES, I18N.get() === "ru" ? "RUB" : "USD")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
+      : `<form id="login">${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'autocomplete="current-password"')}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`
+  }<p id="error">${esc(message)}</p></section></div>`;
+  refresh();
+}
+
 async function request(path, data, demo = db?.demo) {
+  const isAuth =
+    path === "login" ||
+    path === "signup" ||
+    path === "logout" ||
+    path.startsWith("invite/");
   const r = await fetch(
-    "/api/" +
-      (demo && path !== "logout" && path !== "login" ? "demo/" : "") +
-      path,
+    "/api/" + (demo && !isAuth ? "demo/" : "") + path,
     data
       ? {
           method: "POST",
@@ -162,12 +239,15 @@ async function request(path, data, demo = db?.demo) {
     throw Error("Start the BLACK CRM server first.");
   const x = await r.json();
   if (r.status === 401) {
-    login(path === "login" ? x.error : "");
+    if (path === "login" || path === "invite/accept")
+      throw Error(I18N.err(x.error));
+    login("");
     return null;
   }
-  if (!r.ok) throw Error(x.error);
+  if (!r.ok) throw Error(I18N.err(x.error));
   return x;
 }
+
 async function guard(fn) {
   if (busy) return;
   busy = true;
@@ -182,28 +262,26 @@ async function guard(fn) {
     document.body.classList.remove("loading");
   }
 }
+
 async function load(demo = db?.demo || false) {
   let x = await request("state", undefined, demo);
-  if (
-    !db &&
-    x?.canDemo &&
-    (localStorage.getItem("space") === "demo" ||
-      (!localStorage.getItem("space") &&
-        window.webkit?.messageHandlers?.printPage))
-  ) {
-    x = await request("state", undefined, true);
-  }
   if (!x) return;
+  if (x.me.locale && x.me.locale !== I18N.get() && !demo) {
+    I18N.set(x.me.locale);
+  }
   db = x;
   db.name = x.me.name;
   owner = x.me.role === "Owner";
   write = x.me.role !== "Viewer";
   render();
 }
+
 async function commit(path, data = {}, after) {
   const result = await request(path, data);
   if (!result) return;
   if (path === "logout") {
+    inviteToken = "";
+    history.replaceState(null, "", "/");
     login();
     return;
   }
@@ -211,94 +289,103 @@ async function commit(path, data = {}, after) {
   if (path === "ask") chat = 0;
   await load();
   if (!db) return;
-  if (result.key)
+  if (result.url) {
     return popup(
-      "Copy the personal key now",
-      "<p>Shown once. Share privately with the intended member.</p><code>" +
-        esc(result.key) +
-        "</code>",
+      t("invite_created"),
+      `<p>${esc(t("invite_once"))}</p><code id="invurl">${esc(result.url)}</code>${B(esc(t("copy_link")), "copylink", "copy", "dark")}`,
     );
-  if (after) after();
-  if (path !== "login") toast("Updated");
+  }
+  if (after) after(result);
+  if (!["login", "signup"].includes(path)) toast(t("updated"));
 }
+
 function go(i) {
   page = i;
   query = "";
   expanded = false;
-  location.hash = names[i].toLowerCase().replace(" ", "-");
+  location.hash = slugs[i];
   render();
   window.scrollTo(0, 0);
 }
 function route() {
   page = Math.max(
     0,
-    names.findIndex(
-      (n) => location.hash === "#" + n.toLowerCase().replace(" ", "-"),
-    ),
+    slugs.findIndex((n) => location.hash === "#" + n),
   );
   if (db) render();
 }
 
 function render() {
-  let nav = (i) =>
+  const nav = (i) =>
     B(
-      expanded ? names[i] : "",
+      expanded ? esc(pageName(i)) : "",
       "go:" + i,
       icons[i],
       page === i ? "active" : "",
-      names[i],
+      pageName(i),
     );
-  const add = control("New account", "account", "plus", "dark"),
-    pay = control("Record payment", "payment", "credit-card", "dark"),
-    generate = control("Generate report", "generate", "file-plus", "dark");
+  const add = control(esc(t("new_account")), "account", "plus", "dark"),
+    pay = control(esc(t("record_payment")), "payment", "credit-card", "dark"),
+    generate = control(esc(t("generate_report")), "generate", "file-plus", "dark");
   const actions = [
     add +
-      B("Accounts", "clients", "users") +
-      B(days + " days", "range", "calendar-days"),
-    control("New deal", "deal", "briefcase-business", "dark") +
-      control("New task", "task", "plus") +
-      B("Export", "csv", "download"),
+      B(esc(t("accounts")), "clients", "users") +
+      B(esc(t("days_n", { n: days })), "range", "calendar-days"),
+    control(esc(t("new_deal")), "deal", "briefcase-business", "dark") +
+      control(esc(t("new_task")), "task", "plus") +
+      B(esc(t("export")), "csv", "download"),
     pay +
-      B(days + " days", "range", "calendar-days") +
+      B(esc(t("days_n", { n: days })), "range", "calendar-days") +
       B("CSV", "payments", "download"),
     "",
-    admin("Process queue", "drain", "play", "dark") +
-      B("Refresh", "refresh", "refresh-cw"),
-    admin("New workflow", "newrule", "plus", "dark"),
-    generate + B("Download CSV", "reportsCSV", "download"),
+    admin(esc(t("process_queue")), "drain", "play", "dark") +
+      B(esc(t("refresh")), "refresh", "refresh-cw"),
+    admin(esc(t("new_workflow")), "newrule", "plus", "dark"),
+    generate + B(esc(t("download_csv")), "reportsCSV", "download"),
     (db.demo
-      ? B("Reset demo", "resetdemo", "rotate-ccw")
-      : B("Profile", "profile", "user-round")) +
-      B("Sign out", "logout", "log-out", "dark"),
+      ? B(esc(t("reset_demo")), "resetdemo", "rotate-ccw")
+      : B(esc(t("profile")), "profile", "user-round")) +
+      B(esc(t("sign_out")), "logout", "log-out", "dark"),
   ];
-  app.innerHTML = `<aside class="${expanded ? "wide" : ""}"><img width="38" src="black.svg" alt="Black CRM">${names
+  const titles = [
+    t("welcome", { name: db.name.split(" ")[0] }),
+    pageName(1),
+    t("revenue_analytics"),
+    pageName(3),
+    pageName(4),
+    pageName(5),
+    pageName(6),
+    t("workspace_settings"),
+  ];
+  app.innerHTML = `<aside class="${expanded ? "wide" : ""}"><img width="38" src="/black.svg" alt="Black CRM">${slugs
     .slice(0, 7)
     .map((_, i) => nav(i))
     .join(
       "",
-    )}<div class="push"></div>${B(expanded ? "Help" : "", "help", "circle-help", "", "Help") + nav(7) + B(avatar(), "profile", "", "portrait", "Profile")}</aside>
-<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">Overview　/　<b>${names[page]}</b></span>${B("Search accounts, deals and contacts… <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${(db.canDemo ? B(db.demo ? "Demo" : "Live", "space", "layers", db.demo ? "demo" : "live", db.demo ? "Demo · Click to return to Live" : "Live · Click to explore Demo") : B("", "help", "info", "round", "Workspace info")) + B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications") + B("Ask Black <kbd>⌘J</kbd>", "go:3", "sparkles", "ai") + B(avatar(), "profile", "", "portrait", "Edit profile")}</div></header>
-${page === 3 ? "" : `<div class="row title"><h1>${page === 0 ? "Welcome, " + esc(db.name.split(" ")[0]) : page === 2 ? "Revenue analytics" : page === 7 ? "Workspace settings" : names[page]}</h1><div class="tools">${actions[page]}</div></div>`}
+    )}<div class="push"></div>${B(expanded ? esc(t("help")) : "", "help", "circle-help", "", t("help")) + nav(7) + B(avatar(), "profile", "", "portrait", t("profile"))}</aside>
+<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
+${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings][page]()}</article></main>`;
   refresh();
   if (write)
     document.querySelectorAll(".deal").forEach((el) => (el.draggable = true));
 }
+
 function kpis(rows, glow = false) {
-  return `<div class="four">${rows.map(([t, v, a, d], i) => `<button class="kpi ${glow ? "glow" : ""}" style="--h:${hues[i]}" data-a="${a}"><div class="row"><b>${I(["circle-dollar-sign", "users", "triangle-alert", "sparkles"][i])}${t}</b>${I("arrow-up-right")}</div><div class="row"><strong>${v}</strong>${pill(d)}</div></button>`).join("")}</div>`;
+  return `<div class="four">${rows.map(([title, v, a, d], i) => `<button class="kpi ${glow ? "glow" : ""}" style="--h:${hues[i]}" data-a="${a}"><div class="row"><b>${I(["circle-dollar-sign", "users", "triangle-alert", "sparkles"][i])}${esc(title)}</b>${I("arrow-up-right")}</div><div class="row"><strong>${v}</strong>${pill(d)}</div></button>`).join("")}</div>`;
 }
 const axis = (xs) =>
   `<div class="axis">${xs.map((x) => `<small>${x}</small>`).join("")}</div>`;
 function distribution(rows) {
-  return `<div class="legend">${rows.map(([n, t, c]) => `<div style="--c:${colors[c]}"><b>${num(n)}</b><small>${t}</small></div>`).join("")}</div><div class="strip">${rows.map(([n, t, c]) => `<i style="background:${colors[c]};flex:${n}"></i>`).join("")}</div>`;
+  return `<div class="legend">${rows.map(([n, label, c]) => `<div style="--c:${colors[c]}"><b>${num(n)}</b><small>${esc(label)}</small></div>`).join("")}</div><div class="strip">${rows.map(([n, , c]) => `<i style="background:${colors[c]};flex:${n}"></i>`).join("")}</div>`;
 }
 
 function trend() {
-  let points = Array.from({ length: days }, (_, i) => ({
-      date: today(days - i - 1),
-      value: 0,
-    })),
-    prev = 0;
+  const points = Array.from({ length: days }, (_, i) => ({
+    date: today(days - i - 1),
+    value: 0,
+  }));
+  let prev = 0;
   for (const x of db.payments) {
     const age = Math.round(
       (Date.parse(today()) - Date.parse(x.day)) / 86400000,
@@ -308,23 +395,25 @@ function trend() {
   }
   const max = Math.max(1, ...points.map((x) => x.value)),
     total = points.reduce((s, x) => s + x.value, 0),
-    selected = points[days - 1 - day],
+    selected = points[days - 1 - day] || points.at(-1),
     mean = total / days,
-    count = db.payments.filter((t) => t.day === selected.date).length;
+    count = db.payments.filter((x) => x.day === selected.date).length;
   return {
     total,
     prev,
-    chart: `<div class="revenue"><div class="detail">${selected.date}<strong>${usd(selected.value)}</strong><small>${count} payment${count === 1 ? "" : "s"} · USD</small></div><div class="plot"><div class="bars day">${total ? '<div class="average" style="bottom:' + (100 * mean) / max + '%"><span>Avg ' + usd(Math.round(mean)) + "</span></div>" : ""}${points.map(({ date, value }, i) => B(`<i style="height:${Math.max(1, (100 * value) / max)}%"></i>`, "day:" + (days - 1 - i), "", date === selected.date ? "chosen" : "", date + " · " + usd(value))).join("")}</div>${axis([points[0].date, points[Math.floor(days / 2)].date, today()])}</div></div>`,
+    chart: `<div class="revenue"><div class="detail">${selected.date}<strong>${usd(selected.value)}</strong><small>${count} · ${esc(db.workspace.currency)}</small></div><div class="plot"><div class="bars day">${total ? '<div class="average" style="bottom:' + (100 * mean) / max + '%"><span>' + esc(usd(Math.round(mean))) + "</span></div>" : ""}${points.map(({ date, value }, i) => B(`<i style="height:${Math.max(1, (100 * value) / max)}%"></i>`, "day:" + (days - 1 - i), "", date === selected.date ? "chosen" : "", date + " · " + usd(value))).join("")}</div>${axis([points[0].date, points[Math.floor(days / 2)].date, today()])}</div></div>`,
   };
 }
-function grid(headers, rows, message = "No records yet") {
-  if (!rows.length) return empty(message);
-  return `<div class="scroll"><table><thead><tr>${headers.map((h) => "<th>" + h + "</th>").join("")}</tr></thead><tbody>${rows.map((row) => "<tr>" + row.map((x) => "<td>" + x + "</td>").join("") + "</tr>").join("")}</tbody></table></div>`;
+
+function grid(headers, rows, message = t("no_records")) {
+  if (!rows.length) return empty(esc(message));
+  return `<div class="scroll"><table><thead><tr>${headers.map((h) => "<th>" + esc(h) + "</th>").join("")}</tr></thead><tbody>${rows.map((row) => "<tr>" + row.map((x) => "<td>" + x + "</td>").join("") + "</tr>").join("")}</tbody></table></div>`;
 }
 const pending = () => db.jobs.filter((j) => j.status === "Pending");
 const risk = () =>
   db.accounts.filter((a) => a.health !== null && a.health < 60);
 const score = () => db.stats.score ?? "—";
+
 function jobs(max) {
   return grid(
     ["Agent", "Action", "Status", "Time"],
@@ -333,64 +422,58 @@ function jobs(max) {
       .map((j, i) => [
         esc(j.action),
         B(esc(j.name), "job:" + i, "", "plain"),
-        pill(
-          j.status,
-          j.status === "Pending"
-            ? "orange"
-            : j.status === "Failed"
-              ? "red"
-              : "",
-        ),
+        pill(j.status),
         when(j.created),
       ]),
-    "Activity appears here when a workflow runs or a source syncs.",
   );
 }
+
 function brief() {
   const s = db.stats,
-    t = trend(),
+    tr = trend(),
     h = db.accounts.filter((x) => x.health >= 80).length;
   return (
     kpis(
       [
         [
-          "Net payments",
-          usd(t.total),
+          t("net_payments"),
+          usd(tr.total),
           "go:2",
-          t.prev
-            ? (t.total >= t.prev ? "+" : "") +
-              ((t.total / t.prev - 1) * 100).toFixed(1) +
+          tr.prev
+            ? (tr.total >= tr.prev ? "+" : "") +
+              ((tr.total / tr.prev - 1) * 100).toFixed(1) +
               "%"
             : days + "d",
         ],
-        ["Active accounts", num(s.accounts), "clients", "All"],
-        ["At risk", s.risk, "risk", "< 60"],
+        [t("active_accounts"), num(s.accounts), "clients", t("all")],
+        [t("at_risk"), s.risk, "risk", "< 60"],
         [
-          "Open tasks",
+          t("open_tasks"),
           s.openTasks,
           "go:1",
-          db.tasks.filter(overdue).length + " late",
+          db.tasks.filter(overdue).length + " " + t("late"),
         ],
       ],
       true,
     ) +
     `<div class="grid">
-${card("Revenue overview", t.chart, control("Record payment", "payment", "plus") + link("go:2"), "Net of refunds · USD")}
+${card(t("revenue_overview"), tr.chart, control(esc(t("record_payment")), "payment", "plus") + link("go:2"), esc(db.workspace.currency))}
 ${card(
-  "Account health snapshot",
-  `<strong>${s.rated} <small>rated of ${s.accounts}</small></strong>${distribution(
+  t("account_health"),
+  `<strong>${s.rated} <small>${esc(t("rated_of", { total: s.accounts }))}</small></strong>${distribution(
     [
-      [h, "Healthy", "green"],
-      [s.rated - h - s.risk, "Watch", "orange"],
-      [s.risk, "At risk", "red"],
+      [h, t("healthy"), "green"],
+      [s.rated - h - s.risk, t("watch"), "orange"],
+      [s.risk, t("at_risk"), "red"],
     ],
   )}`,
   link("clients"),
 )}
-${card("Agent activity", jobs(4), B("View all ↗", "go:4"))}
-${card("Portfolio health score", `<strong>${score()} <small>${s.rated ? "Average rating" : "No rated accounts"}</small></strong><div class="meter"><div style="width:${s.score || 0}%"></div></div>${axis([0, 50, 100])}`, link("clients"))}</div>`
+${card(t("agent_activity"), jobs(4), B(esc(t("view_all")), "go:4"))}
+${card(t("portfolio_score"), `<strong>${score()} <small>${esc(s.rated ? t("avg_rating") : t("no_rated"))}</small></strong><div class="meter"><div style="width:${s.score || 0}%"></div></div>${axis([0, 50, 100])}`, link("clients"))}</div>`
   );
 }
+
 const accountList = (items) =>
   items
     .map((x) =>
@@ -399,7 +482,7 @@ const accountList = (items) =>
           esc(x.name) +
           "</span>" +
           pill(
-            x.health ?? "Unrated",
+            x.health ?? t("unrated"),
             x.health === null
               ? ""
               : x.health < 60
@@ -413,46 +496,51 @@ const accountList = (items) =>
         "line row",
       ),
     )
-    .join("") || empty("No matching accounts");
+    .join("") || empty(esc(t("no_records")));
+
 function insights() {
   const s = db.stats;
   return (
     kpis(
       [
-        ["At risk", risk().length, "risk", "Accounts"],
-        ["Unrated", s.accounts - s.rated, "unrated", "Review"],
-        ["Pending approvals", pending().length, "go:4", "Agents"],
-        ["Open tasks", s.openTasks, "tasks", "Tasks"],
+        [t("at_risk"), risk().length, "risk", t("accounts")],
+        [t("unrated"), s.accounts - s.rated, "unrated", t("review")],
+        [t("pending_approvals"), pending().length, "go:4", t("agents")],
+        [t("open_tasks"), s.openTasks, "tasks", t("tasks")],
       ],
       true,
     ) +
     pipeline() +
-    `<div class="grid">${card("Tasks", taskTable(), taskButtons() + '<input class="find" placeholder="Search tasks…" value="' + esc(query) + '">')}${card("Needs attention", accountList(risk().slice(0, 12)), link("risk"), "Health below 60")}</div>`
+    `<div class="grid">${card(t("tasks"), taskTable(), taskButtons() + '<input class="find" placeholder="' + esc(t("search_tasks")) + '" value="' + esc(query) + '">')}${card(t("needs_attention"), accountList(risk().slice(0, 12)), link("risk"), esc(t("health_below")))}</div>`
   );
 }
-const stages = ["Lead", "Qualified", "Proposal", "Won", "Lost"];
+
 function pipeline() {
+  const stages = stagesList();
   const amount = (items) => usd(items.reduce((sum, d) => sum + d.cents, 0));
-  const open = db.deals.filter((t) => !["Won", "Lost"].includes(t.stage));
+  const openIds = new Set(stages.filter((s) => s.kind === "open").map((s) => s.id));
+  const open = db.deals.filter((d) => openIds.has(d.stage));
   const board = stages
-    .map((stage, i) => {
-      const items = db.deals.filter((x) => x.stage === stage);
-      return `<div class="lane" data-stage="${stage}"><div class="row"><b>${stage}</b>${pill(items.length, ["purple", "blue", "orange", "green", "red"][i])}</div><p>${amount(items)}</p>${items.map((t) => B(esc(t.name) + "<small>" + esc(db.accounts.find((a) => a.id === t.account)?.name || "Unassigned") + "</small><small>" + usd(t.cents) + " · " + t.close_day + "</small>", "deal:" + db.deals.indexOf(t), "", "deal")).join("")}</div>`;
+    .map((stage) => {
+      const items = db.deals.filter((x) => x.stage === stage.id);
+      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => B(esc(x.name) + "<small>" + esc(db.accounts.find((a) => a.id === x.account)?.name || t("unassigned")) + "</small><small>" + usd(x.cents) + " · " + x.close_day + "</small>", "deal:" + db.deals.indexOf(x), "", "deal")).join("")}</div>`;
     })
     .join("");
   return card(
-    "Sales pipeline",
+    t("sales_pipeline"),
     '<div class="board">' + board + "</div>",
-    B("Export", "dealCSV", "download"),
-    amount(open) + " open · Won deals are separate from received payments",
+    B(esc(t("export")), "dealCSV", "download"),
+    esc(t("pipeline_sub", { amount: amount(open) })),
   );
 }
+
 const filters = ["Open", "Overdue", "Done", "All"];
-const overdue = (t) => t.status === "Open" && t.due && t.due < today();
+const filterLabels = () => [t("open"), t("overdue"), t("done"), t("all")];
+const overdue = (x) => x.status === "Open" && x.due && x.due < today();
 function taskButtons() {
   return (
     '<div class="seg">' +
-    list(filters, filters.indexOf(taskFilter), "taskfilter") +
+    list(filterLabels(), filters.indexOf(taskFilter), "taskfilter") +
     "</div>"
   );
 }
@@ -460,26 +548,26 @@ function taskTable() {
   return (
     '<div id="tasktable">' +
     grid(
-      ["Task / account", "Due", "Priority", ""],
-      db.tasks.flatMap((t, i) =>
+      [t("task"), t("close_date"), "Priority", ""],
+      db.tasks.flatMap((x, i) =>
         (taskFilter === "All" ||
-          taskFilter === t.status ||
-          (taskFilter === "Overdue" && overdue(t))) &&
+          taskFilter === x.status ||
+          (taskFilter === "Overdue" && overdue(x))) &&
         (
-          t.name +
+          x.name +
           " " +
-          (db.accounts.find((x) => x.id === t.account)?.name || "")
+          (db.accounts.find((a) => a.id === x.account)?.name || "")
         )
           .toLowerCase()
           .includes(query.toLowerCase())
           ? [
               [
                 B(
-                  esc(t.name) +
+                  esc(x.name) +
                     "<small>" +
                     esc(
-                      db.accounts.find((x) => x.id === t.account)?.name ||
-                        t.status,
+                      db.accounts.find((a) => a.id === x.account)?.name ||
+                        x.status,
                     ) +
                     "</small>",
                   "edittask:" + i,
@@ -487,12 +575,12 @@ function taskTable() {
                   "tasklink",
                 ),
                 pill(
-                  t.due || "No date",
-                  overdue(t) ? "red" : t.due === today() ? "orange" : "",
+                  x.due || t("no_date"),
+                  overdue(x) ? "red" : x.due === today() ? "orange" : "",
                 ),
-                pill(t.priority, t.priority === "High" ? "purple" : ""),
+                pill(x.priority, x.priority === "High" ? "purple" : ""),
                 control(
-                  t.status === "Open" ? "Complete" : "Reopen",
+                  esc(x.status === "Open" ? t("complete") : t("reopen")),
                   "status:" + i,
                   "check",
                 ),
@@ -500,83 +588,76 @@ function taskTable() {
             ]
           : [],
       ),
-      "No matching tasks",
     ) +
     "</div>"
   );
 }
+
 function metrics() {
-  let { total, prev, chart } = trend();
+  const { total, prev, chart } = trend();
   return (
-    `<div class="grid metric">${card("Daily net payments", chart, link("range"), days + " days · USD")}${card("Period comparison", `<strong>${usd(total)}</strong><p>Previous ${days} days · ${usd(prev)}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : "No comparison base", total >= prev ? "green" : "orange")}`)}</div>` +
+    `<div class="grid metric">${card(t("daily_payments"), chart, link("range"), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
     card(
-      "Payment ledger",
+      t("payment_ledger"),
       grid(
-        ["Date", "Account", "Source", "Reference", "Net USD", ""],
-        db.payments.map((t, i) => [
-          t.day,
-          esc(db.accounts.find((a) => a.id === t.account)?.name || "—"),
-          t.source,
-          esc(t.memo),
-          usd(t.cents),
-          t.source === "Manual"
-            ? admin("Remove", "delpayment:" + i, "trash")
+        ["Date", t("accounts"), "Source", t("reference"), t("value"), ""],
+        db.payments.map((x, i) => [
+          x.day,
+          esc(db.accounts.find((a) => a.id === x.account)?.name || "—"),
+          esc(x.source),
+          esc(x.memo),
+          usd(x.cents, x.currency || db.workspace.currency),
+          x.source === "Manual"
+            ? admin(esc(t("remove")), "delpayment:" + i, "trash")
             : "",
         ]),
       ),
       "",
-      "All time · " + usd(db.stats.totalCents),
+      esc(t("all_time", { amount: usd(db.stats.totalCents) })),
     )
   );
 }
+
 function ask() {
   const x = db.chats[chat];
-  return `<div class="split">${card("Ask Black", control("New question", "newchat", "plus", "dark line") + db.chats.map((c, i) => B(esc(c.question), "chat:" + i, "message-circle", "line " + (i === chat ? "active" : ""))).join(""), "", "Private history", "side")}
- <section class="chat"><div class="conversation">${x ? `<div class="bubble">${esc(x.question)}</div><div class="reply"><h3>${I("sparkles")} Black</h3><p>${esc(x.answer)}</p><small>${when(x.created)} · ${db.demo ? "Demo · Local summary" : "Workspace aggregates · Workers AI"}</small></div>` : empty("Ask about revenue, account health or outstanding tasks.")}</div>
- ${(db.features.AI || db.demo) && write ? '<form id="ask"><textarea required maxlength="1500" placeholder="Ask your workspace analyst…" aria-label="Question"></textarea><div class="row"><small>' + (db.demo ? "Local demo · Try revenue, risk or pipeline" : "Question and totals are sent to Workers AI") + '</small><button class="dark" aria-label="Send">' + I("arrow-up") + "</button></div></form>" : empty(write ? "Configure Workers AI to start asking questions." : "Viewer access", link("go:7"))}</section></div>`;
+  return `<div class="split">${card(t("ask_black"), control(esc(t("new_question")), "newchat", "plus", "dark line") + db.chats.map((c, i) => B(esc(c.question), "chat:" + i, "message-circle", "line " + (i === chat ? "active" : ""))).join(""), "", esc(t("private_history")), "side")}
+ <section class="chat"><div class="conversation">${x ? `<div class="bubble">${esc(x.question)}</div><div class="reply"><h3>${I("sparkles")} Black</h3><p>${esc(x.answer)}</p><small>${when(x.created)}</small></div>` : empty(esc(t("ask_empty")))}</div>
+ ${(db.features.AI || db.demo) && write ? '<form id="ask"><textarea required maxlength="1500" placeholder="' + esc(t("ask_placeholder")) + '" aria-label="Question"></textarea><div class="row"><small>' + esc(db.demo ? t("ask_demo_hint") : t("ask_hint")) + '</small><button class="dark" aria-label="Send">' + I("arrow-up") + "</button></div></form>" : empty(esc(t("ask_not_configured")), link("go:7"))}</section></div>`;
 }
+
 function agents() {
-  return `<div class="grid">${card("Run history", jobs(300), pill(pending().length + " pending", "orange"), "Latest 300 · pending approvals first")}<div class="stack">${card(
-    "Approval inbox",
+  return `<div class="grid">${card(t("run_history"), jobs(300), pill(pending().length + " pending", "orange"))}<div class="stack">${card(
+    t("approval_inbox"),
     pending()
-      .map((t) => B(esc(t.name), "job:" + db.jobs.indexOf(t), "shield", "line"))
-      .join("") || empty("All clear"),
+      .map((x) => B(esc(x.name), "job:" + db.jobs.indexOf(x), "shield", "line"))
+      .join("") || empty(esc(t("all_clear"))),
   )}${card(
-    "Active workflows",
+    t("active_workflows"),
     db.rules
-      .filter((t) => t.active)
-      .map((t) => B(esc(t.name), "go:5", "workflow", "line"))
-      .join("") || empty("No active workflows"),
+      .filter((x) => x.active)
+      .map((x) => B(esc(x.name), "go:5", "workflow", "line"))
+      .join("") || empty(esc(t("no_active_workflows"))),
     link("go:5"),
   )}</div></div>`;
 }
+
 function flows() {
-  let x = db.rules[rule] || db.rules[0];
+  const x = db.rules[rule] || db.rules[0];
   if (!x)
     return card(
       "",
-      empty(
-        "Create a rule to assign follow-ups, generate reports or request a Slack notification.",
-        admin("Create workflow", "newrule", "plus", "dark"),
-      ),
+      empty(esc(t("no_active_workflows")), admin(esc(t("new_workflow")), "newrule", "plus", "dark")),
     );
-  let nodes = [
-    [
-      "Trigger",
-      x.event === "Created" ? "New account" : "Health drops across threshold",
-    ],
-    [
-      "Condition",
-      x.threshold === 101
-        ? "Any score including unrated on creation"
-        : "Health below " + x.threshold,
-    ],
+  const nodes = [
+    ["Trigger", x.event === "Created" ? "New account" : "Health drops"],
+    ["Condition", x.threshold === 101 ? "Any score (incl. unrated)" : "< " + x.threshold],
     ["Review", x.review ? "Owner approval" : "Automatic"],
     ["Action", x.action],
   ];
-  return `<div class="split">${card("Workflows", db.rules.map((r, i) => `<div class="row entry ${r === x ? "active" : ""}">${B(esc(r.name), "rule:" + i, "", "item") + (owner ? toggle(r.active, "flip:" + i) : pill(r.active ? "Active" : "Paused"))}</div>`).join(""), "", "", "side")}
- ${card(esc(x.name), '<div class="tree">' + nodes.map(([t, v], i) => `<div class="node"><div class="box">${I(["zap", "git-branch", "shield", "play"][i])}<div><small>${t}</small>${v}</div></div></div>`).join("") + link("go:4", "History") + "</div>", admin("Edit", "editrule:" + db.rules.indexOf(x), "pencil") + pill(x.active ? "Live" : "Paused"), "", "canvas")}</div>`;
+  return `<div class="split">${card(t("workflows"), db.rules.map((r, i) => `<div class="row entry ${r === x ? "active" : ""}">${B(esc(r.name), "rule:" + i, "", "item") + (owner ? toggle(r.active, "flip:" + i) : pill(r.active ? "Live" : "Paused"))}</div>`).join(""), "", "", "side")}
+ ${card(esc(x.name), '<div class="tree">' + nodes.map(([k, v], i) => `<div class="node"><div class="box">${I(["zap", "git-branch", "shield", "play"][i])}<div><small>${k}</small>${esc(v)}</div></div></div>`).join("") + link("go:4", "History") + "</div>", admin(esc(t("edit")), "editrule:" + db.rules.indexOf(x), "pencil") + pill(x.active ? "Live" : "Paused"), "", "canvas")}</div>`;
 }
+
 function reports() {
   const x = db.reports[report] || db.reports[0],
     s = x && JSON.parse(x.content);
@@ -587,23 +668,23 @@ function reports() {
           I("files", 55) +
           "</div>" +
           [
-            ["Total net", usd(s.totalCents)],
-            ["Last 30 days", usd(s.last30Cents)],
-            ["Accounts", s.accounts],
-            ["At risk", s.risk],
-            ["Health score", s.score ?? "—"],
-            ["Open tasks", s.openTasks],
+            [t("all_time", { amount: "" }).replace(/ · $/, ""), usd(s.totalCents)],
+            [t("days_n", { n: 30 }), usd(s.last30Cents)],
+            [t("accounts"), s.accounts],
+            [t("at_risk"), s.risk],
+            [t("portfolio_score"), s.score ?? "—"],
+            [t("open_tasks"), s.openTasks],
           ]
-            .map(([k, v]) => head(k, pill(v)))
+            .map(([k, v]) => head(esc(k), pill(v)))
             .join("") +
-          B("Print PDF", "print", "printer", "dark")
-      : empty("Create a report to freeze current totals."),
+          B(esc(t("print_pdf")), "print", "printer", "dark")
+      : empty(esc(t("no_records"))),
     "",
     x ? when(x.created) : "",
     "summary",
   )}
  ${card(
-   "Report archive",
+   t("report_archive"),
    grid(
      ["Report", "Created"],
      db.reports.map((r, i) => [
@@ -611,80 +692,274 @@ function reports() {
        when(r.created),
      ]),
    ),
-   pill(db.config.weekly ? "Weekly on" : "Manual"),
+   pill(db.config.weekly ? t("weekly_on") : t("manual")),
  )}</div>`;
 }
+
 function settings() {
   if (db.demo)
     return (
       '<div class="two">' +
       card(
         "Demo workspace",
-        "<p>Fictional customers and payments. Changes stay here until you reset the demo or quit the server. Your live workspace stays separate.</p>" +
+        "<p>Fictional customers and payments. Changes stay local until reset.</p>" +
           B("Return to live", "space", "arrow-right", "dark") +
-          B("Reset demo", "resetdemo", "rotate-ccw"),
+          B(esc(t("reset_demo")), "resetdemo", "rotate-ccw"),
       ) +
       card(
-        "Local only",
-        "<p>External services, team keys and scheduled sync are disabled. Ask Black calculates sample results locally. Test approval workflows under Agents.</p>" +
-          B("Connect services in Live", "liveSettings", "plug", "dark") +
-          B("View rules", "go:5", "workflow"),
+        t("business_setup"),
+        `<p>${esc(db.workspace.name)} · ${esc(db.workspace.currency)} · ${stagesList().length} stages</p>`,
       ) +
       "</div>"
     );
-  return `<div class="two"><div class="stack">${card(
-    "Data sources",
-    Object.entries(db.features)
-      .map(([k, on]) =>
-        head(
-          k === "AI" ? "Workers AI" : k,
-          pill(
-            on
-              ? k === "Stripe" && db.stripeTest
-                ? "Test key"
-                : "Configured"
-              : "Off",
-            on ? "green" : "",
-          ) +
-            (on && ["Stripe", "HubSpot"].includes(k)
-              ? admin("Sync", "sync:" + k, "refresh-cw")
-              : "") +
-            (db.canConnect
-              ? B(
-                  on ? "Manage" : "Connect",
-                  "provider:" + k,
-                  on ? "settings" : "plug",
-                  on ? "" : "dark",
-                )
-              : link("provider:" + k)),
-        ),
-      )
-      .join(""),
-    "",
-    db.keychainLocked
-      ? "Unlock macOS Keychain and restart BLACK CRM."
-      : db.canConnect
-        ? "macOS Keychain · Only the owner can manage connections"
-        : "Server credentials · check sync results under Agents",
-    "summary",
-  )}
- ${card("Scheduled jobs", head("Sync configured sources", owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? "On" : "Off"), "Every 15 minutes") + head("Weekly snapshot", owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? "On" : "Off"), "First run of the week · UTC"), "", "", "summary")}</div><div class="stack">
- ${card("My profile", head(esc(db.name), pill(db.me.role)), B("Sign out", "logout", "log-out"))}
- ${owner ? card("Team access", db.team.map((t, i) => head(esc(t.name), pill(t.role) + (t.role === "Owner" ? "" : B("Revoke", "revoke:" + i, "x")))).join(""), B("Add member", "member", "plus", "dark"), "Personal keys · 12-hour sessions", "summary") : ""}
- ${card("Accounts", B("Export CSV", "accountsCSV", "download") + B("Manage", "clients", "users"))}</div></div>`;
+  return `<div class="two"><div class="stack">
+ ${card(
+   t("business_setup"),
+   head(esc(db.workspace.name), pill(db.workspace.currency, "blue") + pill(t("plan_badge", { plan: db.workspace.plan }), "purple")) +
+     `<p>${esc(t("pipeline_stages"))}: ${stagesList().map((s) => esc(s.name)).join(" → ")}</p>` +
+     `<p>${esc(t("account_fields"))}: ${fieldDefs("account").length} · ${esc(t("deal_fields"))}: ${fieldDefs("deal").length}</p>` +
+     (owner
+       ? B(esc(t("manage_setup")), "bizsetup", "sliders-horizontal", "dark")
+       : ""),
+   "",
+   esc(t("business_setup_sub")),
+   "summary",
+ )}
+ ${card(
+   t("data_sources"),
+   Object.entries(db.features)
+     .map(([k, on]) =>
+       head(
+         k === "AI" ? "Workers AI" : k,
+         pill(on ? (k === "Stripe" && db.stripeTest ? t("test_key") : t("configured")) : t("off"), on ? "green" : "") +
+           (on && ["Stripe", "HubSpot"].includes(k)
+             ? admin(esc(t("sync_btn")), "sync:" + k, "refresh-cw")
+             : ""),
+       ),
+     )
+     .join(""),
+   "",
+   "",
+   "summary",
+ )}
+ ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
+</div><div class="stack">
+ ${card(t("my_profile"), head(esc(db.name), pill(db.me.role)) + `<small>${esc(db.me.email)}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
+ ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email), pill(inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
+ ${card(t("accounts"), B(esc(t("export")) + " CSV", "accountsCSV", "download") + B(esc(t("manage")), "clients", "users") + B(esc(t("new_workspace")), "newws", "plus"))}
+</div></div>`;
 }
 
 function select(label, name, items, v) {
-  return `<label>${label}<select name="${name}">${items
+  return `<label>${esc(label)}<select name="${name}">${items
     .map((item) => {
       const [key, label] = Array.isArray(item) ? item : [item, item];
       return `<option value="${esc(key)}" ${key === v ? "selected" : ""}>${esc(label)}</option>`;
     })
     .join("")}</select></label>`;
 }
-function confirmAction(title, text, path, data) {
-  popup(title, "<p>" + esc(text) + "</p>", () => commit(path, data), "Confirm");
+
+function renderCustomInputs(entity, meta = {}) {
+  const defs = fieldDefs(entity);
+  if (!defs.length) return "";
+  return `<div class="detail-block"><small>${esc(t("custom_fields"))}</small>${defs
+    .map((f) => {
+      const val = meta?.[f.key] ?? "";
+      const name = "meta__" + f.key;
+      const req = f.required ? "required" : "";
+      if (f.type === "select")
+        return `<label>${esc(f.label)}<select name="${name}" ${req}><option value="">—</option>${f.options.map((o) => `<option value="${esc(o)}" ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      if (f.type === "boolean")
+        return `<label class="check-line"><input type="checkbox" name="${name}" ${val === true ? "checked" : ""}>${esc(f.label)}</label>`;
+      const type = f.type === "number" ? "number" : f.type === "date" ? "date" : "text";
+      return `<label>${esc(f.label)}<input name="${name}" type="${type}" ${f.type === "number" ? 'step="any"' : ""} value="${esc(val)}" ${req}></label>`;
+    })
+    .join("")}</div>`;
 }
+
+function collectMeta(entity, form) {
+  const defs = fieldDefs(entity);
+  const meta = {};
+  for (const f of defs) {
+    const el = form.elements["meta__" + f.key];
+    if (!el) continue;
+    if (f.type === "boolean") {
+      meta[f.key] = !!el.checked;
+    } else if (f.type === "number") {
+      if (el.value !== "") meta[f.key] = Number(el.value);
+    } else {
+      if (el.value.trim() !== "") meta[f.key] = el.value.trim();
+    }
+  }
+  return meta;
+}
+
+function renderMetaSummary(entity, meta = {}) {
+  const defs = fieldDefs(entity).filter((f) => meta[f.key] !== undefined && meta[f.key] !== "");
+  if (!defs.length) return "";
+  return `<div class="meta-grid">${defs
+    .map(
+      (f) =>
+        `<div class="meta-item"><small>${esc(f.label)}</small><b>${esc(
+          f.type === "boolean" ? (meta[f.key] ? t("yes") : t("no")) : meta[f.key],
+        )}</b></div>`,
+    )
+    .join("")}</div>`;
+}
+
+function openBusinessSetup() {
+  const stages = db.workspace.stages.map((s) => ({ ...s }));
+  const fields = {
+    account: db.workspace.fields.account.map((f) => ({ ...f })),
+    deal: db.workspace.fields.deal.map((f) => ({ ...f })),
+  };
+  let curName = db.workspace.name;
+  let curCurrency = db.workspace.currency;
+
+  const paint = () => {
+    const stageRow = (s, i) =>
+      `<div class="setup-row" data-si="${i}">
+        <input data-sf="name" value="${esc(s.name)}" maxlength="40" placeholder="${esc(t("stage_name"))}" required>
+        <select data-sf="kind">${["open", "won", "lost"].map((k) => `<option value="${k}" ${s.kind === k ? "selected" : ""}>${esc(t("kind_" + k))}</option>`).join("")}</select>
+        <select data-sf="color">${["purple", "blue", "orange", "green", "red"].map((c) => `<option value="${c}" ${s.color === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+        <button type="button" class="square" data-sdel="${i}">${I("trash")}</button>
+      </div>`;
+    const fieldRow = (entity, f, i) =>
+      `<div class="field-row" data-ent="${entity}" data-fi="${i}">
+        <input data-ff="label" value="${esc(f.label)}" maxlength="48" placeholder="${esc(t("field_label"))}" required>
+        <select data-ff="type">${["text", "number", "date", "select", "boolean"].map((tp) => `<option value="${tp}" ${f.type === tp ? "selected" : ""}>${esc(t("type_" + tp))}</option>`).join("")}</select>
+        <input data-ff="options" value="${esc((f.options || []).join(", "))}" placeholder="${esc(t("field_options"))}" ${f.type === "select" ? "" : "disabled"}>
+        <label class="check-line"><input type="checkbox" data-ff="required" ${f.required ? "checked" : ""}>*</label>
+        <button type="button" class="square" data-fdel="${entity}:${i}">${I("trash")}</button>
+      </div>`;
+
+    modal.innerHTML =
+      head(esc(t("business_setup")), B("", "close", "x", "square", t("close"))) +
+      `<form class="setup-form" id="bizForm">
+        ${field(t("business_name"), "name", curName, "text", 'maxlength="80"')}
+        ${select(t("currency"), "currency", CURRENCIES, curCurrency)}
+        <div class="detail-block">${head(t("pipeline_stages"), '<button type="button" id="addStage">' + I("plus") + esc(t("add_stage")) + "</button>")}${stages.map(stageRow).join("")}</div>
+        <div class="detail-block">${head(t("account_fields"), '<button type="button" id="addAccField">' + I("plus") + esc(t("add_field")) + "</button>")}${fields.account.map((f, i) => fieldRow("account", f, i)).join("") || "<small>—</small>"}</div>
+        <div class="detail-block">${head(t("deal_fields"), '<button type="button" id="addDealField">' + I("plus") + esc(t("add_field")) + "</button>")}${fields.deal.map((f, i) => fieldRow("deal", f, i)).join("") || "<small>—</small>"}</div>
+        <button class="dark">${esc(t("save"))}</button>
+      </form>`;
+    if (!modal.open) modal.showModal();
+    refresh();
+
+    const syncDraft = () => {
+      const form = $("#bizForm");
+      curName = form.name.value;
+      curCurrency = form.currency.value;
+      form.querySelectorAll("[data-si]").forEach((row) => {
+        const s = stages[Number(row.dataset.si)];
+        s.name = row.querySelector('[data-sf="name"]').value;
+        s.kind = row.querySelector('[data-sf="kind"]').value;
+        s.color = row.querySelector('[data-sf="color"]').value;
+      });
+      form.querySelectorAll("[data-fi]").forEach((row) => {
+        const f = fields[row.dataset.ent][Number(row.dataset.fi)];
+        f.label = row.querySelector('[data-ff="label"]').value;
+        f.type = row.querySelector('[data-ff="type"]').value;
+        f.required = row.querySelector('[data-ff="required"]').checked;
+        if (f.type === "select")
+          f.options = row
+            .querySelector('[data-ff="options"]')
+            .value.split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+        else delete f.options;
+      });
+    };
+
+    const slugId = (prefix, label) =>
+      (label
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_|_$/g, "")
+        .slice(0, 20) || prefix) +
+      "_" +
+      Math.random().toString(36).slice(2, 6);
+
+    $("#addStage").onclick = () => {
+      syncDraft();
+      if (stages.length >= 12) return;
+      stages.push({
+        id: slugId("stage", "new"),
+        name: t("stage"),
+        kind: "open",
+        color: "blue",
+      });
+      paint();
+    };
+    $("#addAccField").onclick = () => {
+      syncDraft();
+      if (fields.account.length >= 15) return;
+      fields.account.push({
+        key: slugId("f", "field"),
+        label: "",
+        type: "text",
+        required: false,
+      });
+      paint();
+    };
+    $("#addDealField").onclick = () => {
+      syncDraft();
+      if (fields.deal.length >= 15) return;
+      fields.deal.push({
+        key: slugId("f", "field"),
+        label: "",
+        type: "text",
+        required: false,
+      });
+      paint();
+    };
+    modal.querySelectorAll("[data-sdel]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        stages.splice(Number(btn.dataset.sdel), 1);
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-fdel]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [ent, idx] = btn.dataset.fdel.split(":");
+        fields[ent].splice(Number(idx), 1);
+        paint();
+      };
+    });
+    modal.querySelectorAll('[data-ff="type"]').forEach((sel) => {
+      sel.onchange = () => {
+        syncDraft();
+        paint();
+      };
+    });
+    $("#bizForm").onsubmit = (e) => {
+      e.preventDefault();
+      syncDraft();
+      modal.close();
+      guard(() =>
+        commit("workspace/settings", {
+          name: curName.trim(),
+          currency: curCurrency,
+          stages,
+          fields,
+        }),
+      );
+    };
+  };
+  paint();
+}
+
+function confirmAction(title, text, path, data) {
+  popup(
+    title,
+    "<p>" + esc(text) + "</p>",
+    () => commit(path, data),
+    t("confirm"),
+  );
+}
+
 function clients(kind) {
   const items =
     kind === "risk"
@@ -693,143 +968,124 @@ function clients(kind) {
         ? db.accounts.filter((a) => a.health === null)
         : db.accounts;
   popup(
-    "Accounts · " + items.length,
-    control("New account", "account", "plus", "dark") +
-      B("Export", "accountsCSV", "download") +
-      control("Import", "import", "upload") +
-      '<input id="lookup" placeholder="Search name or email"><div id="matches">' +
+    t("accounts") + " · " + items.length,
+    control(esc(t("new_account")), "account", "plus", "dark") +
+      B(esc(t("export")), "accountsCSV", "download") +
+      control(esc(t("import")), "import", "upload") +
+      '<input id="lookup" placeholder="' + esc(t("search_placeholder")) + '"><div id="matches">' +
       accountList(items) +
       "</div>",
   );
   $("#lookup").oninput = (e) =>
     ($("#matches").innerHTML = accountList(
-      items.filter((t) =>
-        (t.name + " " + t.email)
+      items.filter((x) =>
+        (x.name + " " + x.email)
           .toLowerCase()
           .includes(e.target.value.toLowerCase()),
       ),
     ));
 }
-const help = {
-  Stripe:
-    "Use a restricted key with Charges read permission. Imports the most recent 2,000 charges. Only captured USD payments less refunds are included. No payment is initiated.",
-  HubSpot:
-    "Use a HubSpot service key or private app token with crm.objects.companies.read. Sync imports up to 2,000 companies. The next sync overwrites company names from HubSpot.",
-  Slack:
-    "Set SLACK_WEBHOOK to an incoming webhook. Slack rules require explicit owner approval for each message. Confirm the destination channel before approval.",
-  AI: "Set CF_ACCOUNT_ID and CF_AI_TOKEN with Workers AI access on the server. Questions and revenue aggregates go to Cloudflare. Answers cannot execute actions.",
-};
-const setupLinks = {
-  Stripe: [
-    "Restricted key",
-    "https://dashboard.stripe.com/apikeys",
-    "Create a restricted key with Charges → Read. Use rk_live_ for real payments. Test imports also enter this workspace.",
-  ],
-  HubSpot: [
-    "Service key or private app token",
-    "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/overview",
-    "In HubSpot, open Development → Keys → Service keys. Create a key with crm.objects.companies.read.",
-  ],
-  Slack: [
-    "Incoming webhook URL",
-    "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/",
-    "Enable incoming webhooks for a Slack app and choose a channel. Each check sends “BLACK CRM · Connection test” to that channel.",
-  ],
-  AI: [
-    "Workers AI API token",
-    "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
-    "Copy your Cloudflare Account ID and create a Workers AI token. Each check runs a short prompt without CRM data. Usage charges may apply.",
-  ],
-};
-function connectService(provider) {
-  const [label, url, guide] = setupLinks[provider];
-  const connected = db.features[provider],
-    slack = provider === "Slack";
-  const name = provider === "AI" ? "Workers AI" : provider;
-  const saveText = slack ? "Send test & save" : "Verify & save";
-  popup(
-    name,
-    `<form autocomplete="off">
-    <p>${esc(guide)} <a href="${url}" rel="noreferrer">Open setup ↗</a></p>
-    ${connected ? '<div class="tools">' + B(slack ? "Send test" : "Test connection", "checkSaved", "refresh-cw") + B("Disconnect", "disconnect:" + provider, "unlink") + "</div>" : ""}
-    ${provider === "AI" ? '<label>Account ID<input required name="account" maxlength="32" pattern="[a-fA-F0-9]{32}" placeholder="32 hexadecimal characters" spellcheck="false"></label>' : ""}
-    <label>${connected ? "New " : ""}${label}<input required type="password" autocomplete="off" spellcheck="false" name="secret" maxlength="2048" placeholder="Paste here"></label>
-    <small>Saved in macOS Keychain after verification. ${["Stripe", "HubSpot"].includes(provider) ? (db.config.sync ? "Scheduled sync is on. The next run will import records." : "Choose Sync after connecting to import records.") : ""}</small>
-    <strong role="status" aria-live="polite"></strong>
-    <button class="dark">${saveText}</button></form>`,
-  );
-  const form = modal.querySelector("form"),
-    status = form.querySelector("[role=status]");
-  modal.addEventListener("close", () => form.reset(), { once: true });
-  const run = (mode) =>
-    guard(async () => {
-      status.textContent = "Checking " + name + "…";
-      const fields =
-        mode === "save" ? Object.fromEntries(new FormData(form)) : {};
-      form
-        .querySelectorAll("button,input")
-        .forEach((el) => (el.disabled = true));
-      try {
-        if (!(await request("connection", { provider, mode, ...fields })))
-          return;
-        if (mode === "test") {
-          status.textContent = name + " verified successfully.";
-          return;
-        }
-        modal.close();
-        await load();
-        toast(name + " connected");
-      } catch (e) {
-        status.textContent = e.message;
-      } finally {
-        form
-          .querySelectorAll("button,input")
-          .forEach((el) => (el.disabled = false));
-      }
-    });
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    run("save");
-  };
-  if (connected)
-    form.querySelector('[data-a="checkSaved"]').onclick = (e) => {
-      e.stopPropagation();
-      run("test");
-    };
-}
+
 async function action(key) {
   const [a, s] = key.split(":"),
     i = Number(s),
-    x = db.accounts[i],
-    r = db.rules[i],
-    j = db.jobs[i];
+    x = db?.accounts?.[i],
+    r = db?.rules?.[i],
+    j = db?.jobs?.[i];
+
+  if (a === "lang") {
+    I18N.set(s);
+    if (db && !db.demo) {
+      await request("profile", { locale: s });
+      db.me.locale = s;
+    }
+    if (db) render();
+    else login();
+    return;
+  }
+  if (a === "authmode") {
+    authMode = s;
+    login();
+    return;
+  }
+  if (a === "picktpl") {
+    signupTpl = s;
+    const form = $("#signup");
+    const vals = form ? Object.fromEntries(new FormData(form)) : {};
+    login();
+    const next = $("#signup");
+    if (next)
+      for (const [k, v] of Object.entries(vals))
+        if (next.elements[k]) next.elements[k].value = v;
+    return;
+  }
+  if (a === "clearinvite") {
+    inviteToken = "";
+    inviteInfo = null;
+    authMode = "login";
+    history.replaceState(null, "", "/");
+    login();
+    return;
+  }
+  if (a === "copylink") {
+    await navigator.clipboard?.writeText($("#invurl")?.textContent || "");
+    toast(t("copied"));
+    return;
+  }
+
   modal.close();
   switch (a) {
-    case "liveSettings":
     case "space": {
       const target = !db.demo;
       await load(target);
       if (!db) return;
-      localStorage.setItem("space", target ? "demo" : "live");
       report = rule = chat = day = 0;
       taskFilter = "Open";
       days = 30;
-      go(a === "liveSettings" ? 7 : 0);
-      return toast(
-        target ? "Demo · Sample data, local only" : "Live workspace",
-      );
+      go(0);
+      return;
     }
-    case "resetdemo":
+    case "workspaces":
       return popup(
-        "Reset sample data?",
-        "Your edits to the demo will be discarded. Live records will stay unchanged.",
-        () =>
-          commit("resetDemo", {}, () => {
-            report = chat = rule = 0;
-            go(0);
-          }),
-        "Reset demo",
+        t("switch_workspace"),
+        db.workspaces
+          .map((w) =>
+            B(
+              `<span>${esc(w.name)}<small>${esc(w.currency)} · ${esc(w.role)}</small></span>`,
+              "switchws:" + w.id,
+              w.id === db.workspace.id ? "check" : "building-2",
+              "line" + (w.id === db.workspace.id ? " active" : ""),
+            ),
+          )
+          .join("") + B(esc(t("new_workspace")), "newws", "plus", "dark line"),
       );
+    case "switchws":
+      if (s === db.workspace.id) return;
+      return commit("workspace/switch", { workspaceId: s }, () => go(0));
+    case "newws": {
+      let chosen = "blank";
+      const show = (vals = {}) => {
+        popup(
+          t("new_workspace"),
+          field(t("business_name"), "name", vals.name || "", "text", 'maxlength="80"') +
+            select(t("currency"), "currency", CURRENCIES, vals.currency || db.workspace.currency) +
+            select(
+              t("template"),
+              "template",
+              TEMPLATE_IDS.map((id) => [id, t("tpl_" + id)]),
+              chosen,
+            ),
+          (d) => commit("workspace", d, () => go(0)),
+          t("create_workspace"),
+        );
+      };
+      show();
+      return;
+    }
+    case "bizsetup":
+      return openBusinessSetup();
+    case "resetdemo":
+      return confirmAction(t("reset_demo"), "Reset sample data?", "resetDemo", {});
     case "go":
       if (i === 1) taskFilter = "Open";
       return go(i);
@@ -841,29 +1097,41 @@ async function action(key) {
     case "profile":
       if (db.demo) return go(7);
       return popup(
-        "My profile",
-        field("Display name", "name", db.name) +
-          B("Sign out", "logout", "log-out"),
-        (d) => commit("profile", d),
+        t("my_profile"),
+        field(t("display_name"), "name", db.name, "text", 'maxlength="60"') +
+          select(
+            t("language"),
+            "locale",
+            [
+              ["en", "English"],
+              ["ru", "Русский"],
+            ],
+            I18N.get(),
+          ) +
+          B(esc(t("sign_out")), "logout", "log-out"),
+        (d) => {
+          I18N.set(d.locale);
+          return commit("profile", d);
+        },
       );
     case "help":
       return popup(
         "BLACK CRM",
-        "<p>⌘K Search　⌘J Ask Black</p><p>Amounts are in USD. Revenue includes manual entries and captured Stripe payments net of refunds. Avoid entering the same payment twice.</p>" +
-          B("Data sources", "go:7", "database"),
+        "<p>⌘K Search　⌘J Ask Black</p>" +
+          B(esc(t("business_setup")), "go:7", "sliders-horizontal"),
       );
     case "search":
       popup(
-        "Search workspace",
-        '<input id="lookup" placeholder="Search accounts or pages"><div id="matches"></div>',
+        t("search_placeholder"),
+        '<input id="lookup" placeholder="' + esc(t("search_placeholder")) + '"><div id="matches"></div>',
       );
       $("#lookup").oninput = (e) => {
-        let q = e.target.value.toLowerCase();
+        const q = e.target.value.toLowerCase();
         $("#matches").innerHTML =
-          names
-            .map((n, k) =>
-              n.toLowerCase().includes(q)
-                ? B(n, "go:" + k, icons[k], "line")
+          slugs
+            .map((_, k) =>
+              pageName(k).toLowerCase().includes(q)
+                ? B(esc(pageName(k)), "go:" + k, icons[k], "line")
                 : "",
             )
             .join("") +
@@ -875,12 +1143,12 @@ async function action(key) {
               ]
                 .map(([table, act, icon]) =>
                   db[table]
-                    .flatMap((t, i) =>
-                      [t.name, t.email, t.phone]
+                    .flatMap((item, idx) =>
+                      [item.name, item.email, item.phone]
                         .join(" ")
                         .toLowerCase()
                         .includes(q)
-                        ? [B(esc(t.name), act + ":" + i, icon, "line")]
+                        ? [B(esc(item.name), act + ":" + idx, icon, "line")]
                         : [],
                     )
                     .slice(0, 5)
@@ -890,7 +1158,7 @@ async function action(key) {
             : "") +
           accountList(
             db.accounts
-              .filter((t) => t.name.toLowerCase().includes(q))
+              .filter((a) => a.name.toLowerCase().includes(q))
               .slice(0, 10),
           );
         refresh();
@@ -899,20 +1167,10 @@ async function action(key) {
       return;
     case "alerts":
       return popup(
-        "Needs attention",
-        B(pending().length + " pending approvals", "go:4", "shield", "line") +
-          B(
-            db.tasks.filter(overdue).length + " overdue tasks",
-            "late",
-            "calendar-clock",
-            "line",
-          ) +
-          B(
-            risk().length + " accounts at risk",
-            "risk",
-            "triangle-alert",
-            "line",
-          ),
+        t("needs_attention"),
+        B(pending().length + " " + t("pending_approvals"), "go:4", "shield", "line") +
+          B(db.tasks.filter(overdue).length + " " + t("overdue"), "late", "calendar-clock", "line") +
+          B(risk().length + " " + t("at_risk"), "risk", "triangle-alert", "line"),
       );
     case "late":
       taskFilter = "Overdue";
@@ -927,124 +1185,139 @@ async function action(key) {
       if (!write)
         return popup(x.name, `<p>${esc(x.email)}<br>${esc(x.notes)}</p>`);
       return popup(
-        x ? "Edit account" : "New account",
-        field("Company", "name", x?.name, "text", 'maxlength="140"') +
-          `<label>Contact email<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>` +
-          field(
-            "Health · 0 to 100",
-            "health",
-            x?.health ?? "",
-            "number",
-            'min="0" max="100"',
-          ) +
-          `<label>Notes<textarea name="notes" maxlength="2000">${esc(x?.notes || "")}</textarea></label>` +
+        x ? t("edit_account") : t("new_account"),
+        field(t("company"), "name", x?.name, "text", 'maxlength="140"') +
+          `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>` +
+          `<label>${esc(t("health_label"))}<input name="health" type="number" min="0" max="100" value="${esc(x?.health ?? "")}"></label>` +
+          `<label>${esc(t("notes"))}<textarea name="notes" maxlength="2000">${esc(x?.notes || "")}</textarea></label>` +
+          renderCustomInputs("account", x?.meta) +
           (x
-            ? admin("Delete account", "delaccount:" + i, "trash") +
-              B("Record payment", "payment:" + i, "credit-card")
+            ? admin(esc(t("delete")), "delaccount:" + i, "trash") +
+              B(esc(t("record_payment")), "payment:" + i, "credit-card")
             : ""),
-        (d) =>
+        (d, form) =>
           commit("account", {
-            ...d,
-            health: +d.health,
+            name: d.name,
+            email: d.email,
+            notes: d.notes,
+            health: d.health === "" ? null : Number(d.health),
+            meta: collectMeta("account", form),
             id: x?.id,
             version: x?.version,
           }),
       );
     case "dealCSV":
       return csv([
-        ["Deal", "Account", "Amount", "Stage", "Close date"],
-        ...db.deals.map((t) => [
-          t.name,
-          db.accounts.find((a) => a.id === t.account)?.name || "",
-          t.cents / 100,
-          t.stage,
-          t.close_day,
+        ["Deal", "Account", "Amount", "Currency", "Stage", "Close date"],
+        ...db.deals.map((d) => [
+          d.name,
+          db.accounts.find((a) => a.id === d.account)?.name || "",
+          d.cents / 100,
+          db.workspace.currency,
+          stageById(d.stage).name,
+          d.close_day,
         ]),
       ]);
     case "deldeal":
-      return confirmAction("Remove deal?", db.deals[i].name, "delete", {
+      return confirmAction(t("delete"), db.deals[i].name, "delete", {
         kind: "deal",
         id: db.deals[i].id,
       });
     case "accountdeal":
     case "deal": {
-      let t = a === "accountdeal" ? null : db.deals[i];
+      const dItem = a === "accountdeal" ? null : db.deals[i];
       if (!write)
         return popup(
-          t.name,
-          esc(t.stage) + " · " + usd(t.cents) + " · " + t.close_day,
+          dItem.name,
+          esc(stageById(dItem.stage).name) +
+            " · " +
+            usd(dItem.cents) +
+            " · " +
+            dItem.close_day,
         );
       if (!db.accounts.length)
         return popup(
-          "Create an account first",
-          control("New account", "account", "plus", "dark"),
+          t("new_account"),
+          control(esc(t("new_account")), "account", "plus", "dark"),
         );
       return popup(
-        t ? "Edit deal" : "New deal",
-        field("Opportunity", "name", t?.name) +
+        dItem ? t("edit_deal") : t("new_deal"),
+        field(t("opportunity"), "name", dItem?.name) +
           select(
-            "Account",
+            t("accounts"),
             "account",
-            db.accounts.map((a) => [a.id, a.name]),
-            t ? t.account : x?.id,
+            db.accounts.map((acc) => [acc.id, acc.name]),
+            dItem ? dItem.account : x?.id,
           ) +
           field(
-            "Value · USD",
+            t("value") + " · " + db.workspace.currency,
             "value",
-            t ? t.cents / 100 : "",
+            dItem ? dItem.cents / 100 : "",
             "number",
             'min="0" step=".01"',
           ) +
-          select("Stage", "stage", stages, t?.stage) +
-          field("Close date", "close_day", t?.close_day || today(), "date") +
-          (t ? admin("Delete deal", "deldeal:" + i, "trash") : ""),
-        (d) =>
+          select(
+            t("stage"),
+            "stage",
+            stagesList().map((st) => [st.id, st.name]),
+            dItem?.stage || stagesList()[0]?.id,
+          ) +
+          field(t("close_date"), "close_day", dItem?.close_day || today(), "date") +
+          renderCustomInputs("deal", dItem?.meta) +
+          (dItem ? admin(esc(t("delete")), "deldeal:" + i, "trash") : ""),
+        (d, form) =>
           commit("deal", {
-            ...d,
-            id: t?.id,
-            version: t?.version,
+            account: d.account,
+            name: d.name,
+            stage: d.stage,
+            close_day: d.close_day,
             cents: Math.round(d.value * 100),
+            meta: collectMeta("deal", form),
+            id: dItem?.id,
+            version: dItem?.version,
           }),
       );
     }
     case "payment":
       if (!db.accounts.length)
         return popup(
-          "Create an account first",
-          control("New account", "account", "plus", "dark"),
+          t("new_account"),
+          control(esc(t("new_account")), "account", "plus", "dark"),
         );
       return popup(
-        "Record payment",
+        t("record_payment"),
         select(
-          "Account",
+          t("accounts"),
           "account",
-          db.accounts.map((t) => [t.id, t.name]),
+          db.accounts.map((acc) => [acc.id, acc.name]),
           x?.id,
         ) +
-          field("USD", "value", "", "number", 'min="0.01" step=".01"') +
-          field("Received", "day", today(), "date", 'max="' + today() + '"') +
-          field("Reference", "memo") +
-          "<small>Ledger entry only. No charge is issued.</small>",
-        (d) => commit("payment", { ...d, cents: Math.round(d.value * 100) }),
+          field(db.workspace.currency, "value", "", "number", 'min="0.01" step=".01"') +
+          field(t("received_date"), "day", today(), "date", 'max="' + today() + '"') +
+          field(t("reference"), "memo"),
+        (d) =>
+          commit("payment", {
+            account: d.account,
+            day: d.day,
+            memo: d.memo,
+            cents: Math.round(d.value * 100),
+          }),
       );
     case "delaccount":
-      return confirmAction(
-        "Delete account?",
-        x.name +
-          " and its contacts and activity will be removed. Payments, tasks and deals will be retained.",
-        "delete",
-        { kind: "account", id: x.id },
-      );
+      return confirmAction(t("delete"), x.name, "delete", {
+        kind: "account",
+        id: x.id,
+      });
     case "delpayment":
-      return confirmAction("Remove payment?", db.payments[i].memo, "delete", {
+      return confirmAction(t("remove"), db.payments[i].memo, "delete", {
         kind: "payment",
         id: db.payments[i].id,
       });
     case "range":
       return popup(
-        "Reporting period",
+        "Period",
         list(
-          ["7 days", "30 days", "90 days"],
+          [t("days_n", { n: 7 }), t("days_n", { n: 30 }), t("days_n", { n: 90 })],
           [7, 30, 90].indexOf(days),
           "period",
         ),
@@ -1066,29 +1339,24 @@ async function action(key) {
     case "task":
     case "edittask":
     case "accounttask": {
-      const t = a === "edittask" ? db.tasks[i] : null;
+      const tk = a === "edittask" ? db.tasks[i] : null;
       if (!write)
-        return popup(
-          t.name,
-          esc(t.due || "No due date") + " · " + esc(t.status),
-        );
+        return popup(tk.name, esc(tk.due || t("no_date")) + " · " + esc(tk.status));
       return popup(
-        t ? "Edit task" : "New task",
-        field("Follow-up", "name", t?.name) +
+        tk ? t("edit_task") : t("new_task"),
+        field(t("task"), "name", tk?.name) +
           select(
-            "Account",
+            t("accounts"),
             "account",
-            [["", "Unassigned"], ...db.accounts.map((v) => [v.id, v.name])],
-            t ? t.account : x?.id,
+            [["", t("unassigned")], ...db.accounts.map((v) => [v.id, v.name])],
+            tk ? tk.account : x?.id,
           ) +
-          '<label>Due date<input type="date" name="due" value="' +
-          esc(t?.due || "") +
-          '"></label>' +
-          select("Priority", "priority", ["Normal", "High"], t?.priority) +
-          (t ? admin("Delete task", "deltask:" + i, "trash") : ""),
+          `<label>${esc(t("close_date"))}<input type="date" name="due" value="${esc(tk?.due || "")}"></label>` +
+          select("Priority", "priority", ["Normal", "High"], tk?.priority) +
+          (tk ? admin(esc(t("delete")), "deltask:" + i, "trash") : ""),
         (d) =>
-          commit("task", { ...d, id: t?.id }, () => {
-            if (!t) {
+          commit("task", { ...d, id: tk?.id }, () => {
+            if (!tk) {
               taskFilter = "Open";
               query = "";
               render();
@@ -1098,18 +1366,18 @@ async function action(key) {
       );
     }
     case "deltask":
-      return confirmAction("Delete task?", db.tasks[i].name, "delete", {
+      return confirmAction(t("delete"), db.tasks[i].name, "delete", {
         kind: "task",
         id: db.tasks[i].id,
       });
     case "contact":
     case "newcontact": {
       const c = a === "contact" ? db.contacts[i] : null,
-        account = c ? db.accounts.find((t) => t.id === c.account) : x;
+        account = c ? db.accounts.find((acc) => acc.id === c.account) : x;
       if (!write)
         return popup(c.name, esc([c.position, c.phone, c.email].join(" · ")));
       return popup(
-        c ? "Edit contact" : "New contact",
+        c ? t("edit") : t("contact"),
         field("Full name", "name", c?.name) +
           ["position", "email", "phone"]
             .map(
@@ -1125,8 +1393,7 @@ async function action(key) {
                 '"></label>',
             )
             .join("") +
-          "<small>Provide a phone number or email address.</small>" +
-          (c ? admin("Remove contact", "delcontact:" + i, "trash") : ""),
+          (c ? admin(esc(t("remove")), "delcontact:" + i, "trash") : ""),
         (d) =>
           commit("contact", { ...d, id: c?.id, account: account.id }, () =>
             accountView(account),
@@ -1134,15 +1401,15 @@ async function action(key) {
       );
     }
     case "delcontact":
-      return confirmAction("Remove contact?", db.contacts[i].name, "delete", {
+      return confirmAction(t("remove"), db.contacts[i].name, "delete", {
         kind: "contact",
         id: db.contacts[i].id,
       });
     case "activity":
       return popup(
-        "Log activity",
+        t("log"),
         select("Type", "kind", ["Call", "Meeting", "Email", "Note"]) +
-          '<textarea required name="body" maxlength="2000" rows="5" placeholder="Outcome and next steps"></textarea>',
+          '<textarea required name="body" maxlength="2000" rows="5"></textarea>',
         (d) =>
           commit("activity", { ...d, account: x.id }, () => accountView(x)),
       );
@@ -1164,17 +1431,7 @@ async function action(key) {
           (owner &&
           ["Pending", "Failed"].includes(j.status) &&
           j.action !== "Sync"
-            ? "<p>" +
-              (j.action === "Slack"
-                ? "Sends this message to the configured Slack channel. A retry may duplicate a previous delivery."
-                : "Process this action?") +
-              "</p>" +
-              B(
-                j.action === "Slack" ? "Send to Slack" : "Approve",
-                "approve:" + i,
-                "check",
-                "dark",
-              ) +
+            ? B("Approve", "approve:" + i, "check", "dark") +
               B("Reject", "reject:" + i, "x")
             : ""),
       );
@@ -1192,16 +1449,10 @@ async function action(key) {
     case "newrule":
     case "editrule":
       return popup(
-        "Workflow",
+        t("workflows"),
         field("Action title", "name", r?.name) +
           select("Event", "event", ["Created", "Decline"], r?.event) +
-          field(
-            "Health below · 101 includes all new accounts",
-            "threshold",
-            r?.threshold ?? 60,
-            "number",
-            'min="1" max="101"',
-          ) +
+          field("Health below · 101 = all", "threshold", r?.threshold ?? 60, "number", 'min="1" max="101"') +
           select("Action", "action", ["Task", "Report", "Slack"], r?.action) +
           select(
             "Review",
@@ -1212,8 +1463,7 @@ async function action(key) {
             ],
             r?.review ?? 1,
           ) +
-          "<small>Slack always requires owner approval. The title and account name form the message.</small>" +
-          (r ? B("Delete", "delrule:" + i, "trash") : ""),
+          (r ? B(esc(t("delete")), "delrule:" + i, "trash") : ""),
         (d) =>
           commit(
             "rule",
@@ -1226,17 +1476,15 @@ async function action(key) {
       );
     case "delrule":
       rule = 0;
-      return confirmAction(
-        "Delete workflow?",
-        r.name + " · existing jobs remain available.",
-        "delete",
-        { kind: "rule", id: r.id },
-      );
+      return confirmAction(t("delete"), r.name, "delete", {
+        kind: "rule",
+        id: r.id,
+      });
     case "flip":
       return commit("toggle", { id: r.id });
     case "generate":
       return popup(
-        "New snapshot",
+        t("generate_report"),
         field("Report title", "name", "Revenue · " + today()),
         (d) => commit("report", d, () => go(6)),
       );
@@ -1245,96 +1493,77 @@ async function action(key) {
       break;
     case "print":
       return print();
-    case "member":
+    case "invite":
       return popup(
-        "Add member",
-        field("Display name", "name") +
-          select("Access", "role", ["Viewer", "Editor"]) +
-          "<small>The new access key is displayed once.</small>",
-        (d) => commit("member", d),
+        t("invite_member"),
+        field(t("email"), "email", "", "email") +
+          select("Role", "role", ["Editor", "Viewer"]),
+        (d) => commit("invite", d),
+        t("invite_member"),
+      );
+    case "revokeinv":
+      return confirmAction(
+        t("revoke"),
+        db.invites[i].email,
+        "invite/revoke",
+        { tokenHash: db.invites[i].token_hash },
       );
     case "revoke":
-      return confirmAction(
-        "Revoke access?",
-        db.team[i].name + " will lose access and private chat history.",
-        "revoke",
-        { id: db.team[i].id },
-      );
-    case "disconnect":
-      return confirmAction(
-        "Disconnect " + (s === "AI" ? "Workers AI" : s) + "?",
-        "Stops future calls from this app. Imported records stay in BLACK CRM. Revoke the credential separately at the provider if needed.",
-        "connection",
-        { provider: s, mode: "remove" },
-      );
-    case "provider":
-      if (db.canConnect) return connectService(s);
-      return popup(s, "<p>" + esc(help[s]) + "</p>");
+      return confirmAction(t("revoke"), db.team[i].name, "revoke", {
+        id: db.team[i].id,
+      });
     case "sync":
-      return confirmAction(
-        "Sync " + s + "?",
-        help[s] + " This may trigger workflows.",
-        "sync",
-        { provider: s },
-      );
+      return confirmAction("Sync " + s + "?", s, "sync", { provider: s });
     case "config":
-      return confirmAction(
-        "Update schedule?",
-        s === "sync"
-          ? "Change automatic provider sync. Imports may trigger active workflows."
-          : "Change weekly report generation.",
-        "config",
-        { ...db.config, [s]: 1 - db.config[s] },
-      );
+      return commit("config", { ...db.config, [s]: 1 - db.config[s] });
     case "logout":
       return commit("logout");
     case "accountsCSV":
       return csv([
         ["Name", "Email", "Health", "Notes"],
-        ...db.accounts.map((t) => [t.name, t.email, t.health ?? "", t.notes]),
+        ...db.accounts.map((acc) => [acc.name, acc.email, acc.health ?? "", acc.notes]),
       ]);
     case "import":
       return popup(
-        "Import new accounts",
-        '<p>Name,Email,Health,Notes · Up to 200 rows. Creates new records and triggers workflows.</p><input required name="file" type="file" accept=".csv">',
+        t("import"),
+        '<p>Name,Email,Health,Notes · max 200 rows</p><input required name="file" type="file" accept=".csv">',
         async (d) => commit("import", { rows: parseCSV(await d.file.text()) }),
-        "Import",
+        t("import"),
       );
     case "payments":
       return csv([
-        ["Date", "Source", "Reference", "Net USD"],
-        ...db.payments.map((t) => [t.day, t.source, t.memo, t.cents / 100]),
+        ["Date", "Source", "Reference", "Amount", "Currency"],
+        ...db.payments.map((p) => [
+          p.day,
+          p.source,
+          p.memo,
+          p.cents / 100,
+          p.currency || db.workspace.currency,
+        ]),
       ]);
     case "csv":
       return csv([
         ["Task", "Status", "Account", "Priority", "Due"],
-        ...db.tasks.map((t) => [
-          t.name,
-          t.status,
-          db.accounts.find((v) => v.id === t.account)?.name || "",
-          t.priority,
-          t.due || "",
+        ...db.tasks.map((tk) => [
+          tk.name,
+          tk.status,
+          db.accounts.find((v) => v.id === tk.account)?.name || "",
+          tk.priority,
+          tk.due || "",
         ]),
       ]);
     case "reportsCSV":
       return csv([
-        [
-          "Report",
-          "Time",
-          "Accounts",
-          "Risk",
-          "Total cents",
-          "Last 30 days cents",
-        ],
-        ...db.reports.map((t) => {
-          const s = JSON.parse(t.content);
+        ["Report", "Time", "Accounts", "Risk", "Total cents", "Last 30 cents"],
+        ...db.reports.map((rep) => {
+          const st = JSON.parse(rep.content);
           return [
-            t.name,
-            when(t.created),
-            s.accounts,
-            s.risk,
-            s.totalCents,
-            s.last30Cents,
+            rep.name,
+            when(rep.created),
+            st.accounts,
+            st.risk,
+            st.totalCents,
+            st.last30Cents,
           ];
         }),
       ]);
@@ -1343,14 +1572,15 @@ async function action(key) {
   }
   render();
 }
+
 function parseCSV(raw) {
-  let rows = [],
-    row = [],
+  const rows = [];
+  let row = [],
     v = "",
     quote = false;
   raw = raw.replace(/\r\n/g, "\n").trim() + "\n";
   for (let i = 0; i < raw.length; i++) {
-    let c = raw[i];
+    const c = raw[i];
     if (c === '"') {
       if (quote && raw[i + 1] === '"') {
         v += c;
@@ -1365,26 +1595,63 @@ function parseCSV(raw) {
       }
     } else v += c;
   }
-  if (
-    quote ||
-    rows.shift()?.join(",").toLowerCase() !== "name,email,health,notes"
-  )
+  if (quote || rows.shift()?.join(",").toLowerCase() !== "name,email,health,notes")
     throw Error("Use the accounts CSV header.");
   return rows;
 }
+
 document.onclick = (e) => {
-  let t = e.target.closest("[data-a]");
-  if (t) guard(() => action(t.dataset.a));
+  const btn = e.target.closest("[data-a]");
+  if (btn) guard(() => action(btn.dataset.a));
 };
+
 app.onsubmit = (e) => {
   e.preventDefault();
   const f = e.target;
-  guard(() =>
-    f.id === "login"
-      ? commit("login", { key: f.key.value })
-      : commit("ask", { q: f.querySelector("textarea").value }),
-  );
+  guard(async () => {
+    if (f.id === "login") {
+      const ok = await request("login", {
+        email: f.email.value,
+        password: f.password.value,
+      });
+      if (!ok) return;
+      if (inviteToken) {
+        await request("invite/accept", { token: inviteToken });
+        inviteToken = "";
+        inviteInfo = null;
+        history.replaceState(null, "", "/");
+      }
+      await load();
+    } else if (f.id === "signup") {
+      const ok = await request("signup", {
+        name: f.name.value,
+        email: f.email.value,
+        password: f.password.value,
+        workspaceName: f.workspaceName.value,
+        currency: f.currency.value,
+        template: signupTpl,
+        locale: I18N.get(),
+      });
+      if (ok) await load();
+    } else if (f.id === "inviteForm") {
+      const ok = await request("invite/accept", {
+        token: inviteToken,
+        name: f.name.value,
+        password: f.password.value,
+        locale: I18N.get(),
+      });
+      if (ok) {
+        inviteToken = "";
+        inviteInfo = null;
+        history.replaceState(null, "", "/");
+        await load();
+      }
+    } else if (f.id === "ask") {
+      await commit("ask", { q: f.querySelector("textarea").value });
+    }
+  });
 };
+
 document.oninput = (e) => {
   if (e.target.matches(".find")) {
     query = e.target.value;
@@ -1405,23 +1672,20 @@ document.onkeydown = (e) => {
 };
 window.onhashchange = route;
 route();
-if (location.protocol === "file:")
-  login("Open Start BLACK CRM.command, then visit http://127.0.0.1:8789");
-else guard(load);
 
 function accountView(record) {
-  const a = db.accounts.find((t) => t.id === record.id);
+  const a = db.accounts.find((x) => x.id === record.id);
   if (!a) return;
   const i = db.accounts.indexOf(a),
-    belongs = (t) => t.account === a.id;
+    belongs = (x) => x.account === a.id;
   const payments = db.payments.filter(belongs),
     deals = db.deals.filter(belongs),
     tasks = db.tasks.filter(belongs),
     contacts = db.contacts.filter(belongs);
   const section = (title, body, button = "") =>
     '<div class="detail-block">' +
-    head(title, button) +
-    (body || "<small>No entries yet</small>") +
+    head(esc(title), button) +
+    (body || `<small>${esc(t("no_entries"))}</small>`) +
     "</div>";
   const entry = (name, hint, act, icon) =>
     B(
@@ -1438,18 +1702,21 @@ function accountView(record) {
         pill(
           "Health " + (a.health ?? "—"),
           a.health === null ? "" : a.health < 60 ? "red" : "green",
-        ) + control("Edit", "editaccount:" + i, "pencil"),
+        ) + control(esc(t("edit")), "editaccount:" + i, "pencil"),
       ) +
       "<p>" +
       esc(a.notes) +
-      '</p><div class="row summaryline"><div><small>Net payments</small><strong>' +
-      usd(payments.reduce((n, t) => n + t.cents, 0)) +
+      "</p>" +
+      renderMetaSummary("account", a.meta) +
+      '<div class="row summaryline"><div><small>' +
+      esc(t("net_payments")) +
+      "</small><strong>" +
+      usd(payments.reduce((n, p) => n + p.cents, 0)) +
       "</strong></div>" +
-      control("Payment", "payment:" + i, "plus") +
-      "</div>" +
-      '<div class="two"><div>' +
+      control(esc(t("payment")), "payment:" + i, "plus") +
+      '</div><div class="two"><div>' +
       section(
-        "People",
+        t("people"),
         contacts
           .map((c) =>
             entry(
@@ -1460,65 +1727,65 @@ function accountView(record) {
             ),
           )
           .join(""),
-        control("Contact", "newcontact:" + i, "plus"),
+        control(esc(t("contact")), "newcontact:" + i, "plus"),
       ) +
       section(
-        "Deals",
+        t("deals"),
         deals
-          .map((t) =>
+          .map((d) =>
             entry(
-              t.name,
-              t.stage + " · " + usd(t.cents),
-              "deal:" + db.deals.indexOf(t),
+              d.name,
+              stageById(d.stage).name + " · " + usd(d.cents),
+              "deal:" + db.deals.indexOf(d),
               "briefcase-business",
             ),
           )
           .join(""),
-        control("Deal", "accountdeal:" + i, "plus"),
+        control(esc(t("deal")), "accountdeal:" + i, "plus"),
       ) +
       section(
-        "Follow-ups",
+        t("follow_ups"),
         tasks
-          .map((t) =>
+          .map((tk) =>
             entry(
-              t.name,
-              t.status + " · " + (t.due || "No date"),
-              "edittask:" + db.tasks.indexOf(t),
+              tk.name,
+              tk.status + " · " + (tk.due || t("no_date")),
+              "edittask:" + db.tasks.indexOf(tk),
               "calendar-days",
             ),
           )
           .join(""),
-        control("Task", "accounttask:" + i, "plus"),
+        control(esc(t("task")), "accounttask:" + i, "plus"),
       ) +
       "</div><div>" +
       section(
-        "Activity",
+        t("activity"),
         db.activity
           .filter(belongs)
           .map(
-            (t) =>
+            (ev) =>
               '<div class="event">' +
-              pill(t.kind, "purple") +
+              pill(ev.kind, "purple") +
               "<p>" +
-              esc(t.body) +
+              esc(ev.body) +
               "</p><small>" +
-              esc(t.author) +
+              esc(ev.author) +
               " · " +
-              when(t.created) +
+              when(ev.created) +
               "</small></div>",
           )
           .join(""),
-        control("Log", "activity:" + i, "plus"),
+        control(esc(t("log")), "activity:" + i, "plus"),
       ) +
       section(
-        "Payment history",
+        t("payment_history"),
         payments
           .map(
-            (t) =>
+            (p) =>
               '<p class="row">' +
-              esc(t.day) +
+              esc(p.day) +
               "<b>" +
-              usd(t.cents) +
+              usd(p.cents, p.currency || db.workspace.currency) +
               "</b></p>",
           )
           .join(""),
@@ -1526,10 +1793,11 @@ function accountView(record) {
       "</div></div></div>",
   );
 }
+
 app.ondragstart = (e) => {
-  const card = e.target.closest(".deal");
-  if (!card || !write) return;
-  dragDeal = db.deals[Number(card.dataset.a.split(":")[1])];
+  const el = e.target.closest(".deal");
+  if (!el || !write) return;
+  dragDeal = db.deals[Number(el.dataset.a.split(":")[1])];
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setData("text/plain", dragDeal.name);
 };
@@ -1539,17 +1807,44 @@ app.ondragover = (e) => {
   e.preventDefault();
   document
     .querySelectorAll(".lane")
-    .forEach((t) => t.classList.toggle("drop", t === lane));
+    .forEach((l) => l.classList.toggle("drop", l === lane));
 };
 app.ondragend = () => {
   dragDeal = null;
-  document.querySelectorAll(".drop").forEach((t) => t.classList.remove("drop"));
+  document.querySelectorAll(".drop").forEach((l) => l.classList.remove("drop"));
 };
 app.ondrop = (e) => {
   const stage = e.target.closest(".lane")?.dataset.stage;
   if (!dragDeal || !stage) return;
   e.preventDefault();
-  const t = dragDeal;
+  const dItem = dragDeal;
   app.ondragend();
-  if (t.stage !== stage) guard(() => commit("deal", { ...t, stage }));
+  if (dItem.stage !== stage)
+    guard(() =>
+      commit("deal", {
+        id: dItem.id,
+        account: dItem.account,
+        name: dItem.name,
+        cents: dItem.cents,
+        stage,
+        close_day: dItem.close_day,
+        meta: dItem.meta,
+        version: dItem.version,
+      }),
+    );
 };
+
+async function boot() {
+  if (inviteToken) {
+    try {
+      inviteInfo = await request("invite/info?token=" + encodeURIComponent(inviteToken));
+      authMode = "invite";
+    } catch (e) {
+      inviteInfo = null;
+      showInvite(e.message);
+      return;
+    }
+  }
+  await load();
+}
+guard(boot);
