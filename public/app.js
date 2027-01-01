@@ -859,6 +859,7 @@ function render() {
       ${mainGroup}
       ${toolsGroup ? (expanded ? `<div class="nav-grp">${ru ? "Инструменты" : "Tools"}</div>` : '<div class="nav-sep"></div>') : ""}
       ${toolsGroup}
+      <button type="button" class="nav-it mob-only ${page === 7 ? "active" : ""}" data-a="go:7" data-tip="${esc(pageName(7))}" aria-label="${esc(pageName(7))}">${I(icons[7], 17)}</button>
     </nav>
     <div class="push"></div>
     <div class="k-foot">
