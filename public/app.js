@@ -142,7 +142,7 @@ function csv(data) {
 
 let taskFilter = "Open",
   dragDeal = null,
-  authMode = "login",
+  authMode = "landing",
   signupTpl = "agency",
   inviteToken = location.pathname.startsWith("/invite/")
     ? location.pathname.slice(8).split("/")[0]
@@ -203,15 +203,94 @@ function showInvite(message = "") {
   refresh();
 }
 
+function landing() {
+  db = null;
+  modal.close();
+  const ru = I18N.get() === "ru";
+  const cur = ru ? "₽" : "$";
+  const rev = ru ? "4.8M" : "48.2K";
+  const plans = [
+    [t("lp_plan_free"), ru ? "0 ₽" : "$0", t("lp_plan_free_d"), "green", "Trial"],
+    [t("lp_plan_pro"), (ru ? "1 900 ₽" : "$19") + t("lp_mo"), t("lp_plan_pro_d"), "purple", "Pro"],
+    [t("lp_plan_team"), (ru ? "4 900 ₽" : "$49") + t("lp_mo"), t("lp_plan_team_d"), "blue", "Team"],
+  ];
+  app.innerHTML = `<div class="lp">
+    <div class="lp-shell">
+      <header class="lp-top">
+        <div class="lp-brand"><img src="/black.svg" width="32" alt="BLACK"><span>BLACK CRM</span></div>
+        <div class="tools">${langSwitch()}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-ghost")}${B(esc(t("lp_cta_start")), "authmode:signup", "arrow-right", "dark")}</div>
+      </header>
+      <div class="lp-bento">
+        <section class="lp-card lp-hero">
+          <span class="lp-badge">${I("sparkles", 13)} ${esc(t("lp_badge"))}</span>
+          <h1>${esc(t("lp_title"))}</h1>
+          <p>${esc(t("lp_sub"))}</p>
+          <div class="lp-ctas">${B(esc(t("lp_cta_start")), "authmode:signup", "arrow-right", "dark lp-btn-lg")}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-btn-lg")}</div>
+        </section>
+        <section class="lp-card lp-preview">
+          <div class="row"><div><h3>${esc(t("lp_preview_title"))}</h3><small>${esc(t("lp_preview_sub"))}</small></div>${pill("Live", "green")}</div>
+          <div class="lp-mini-kpis">
+            <div><small>${esc(t("lp_kpi_rev"))}</small><b>${cur}${rev}</b></div>
+            <div><small>${esc(t("lp_kpi_acc"))}</small><b>32</b></div>
+            <div><small>${esc(t("lp_kpi_hp"))}</small><b>94%</b></div>
+          </div>
+          <div class="lp-mini-bars">
+            <i style="height:38%"></i><i style="height:56%"></i><i style="height:48%"></i><i style="height:74%"></i><i style="height:64%"></i><i style="height:88%"></i><i style="height:100%" class="hi"></i>
+          </div>
+          <div class="lp-mini-strip"><i style="flex:5;background:#8a70ff"></i><i style="flex:3;background:#6595ff"></i><i style="flex:2;background:#f99736"></i><i style="flex:4;background:#46c477"></i></div>
+        </section>
+        <section class="lp-card lp-who">
+          ${head(esc(t("lp_who_title")), "", esc(t("lp_who_sub")))}
+          <div class="lp-tpls">${TEMPLATE_IDS.map((id) =>
+            B(
+              `<b>${esc(t("tpl_" + id))}</b><small>${esc(t("tpl_" + id + "_desc"))}</small>`,
+              "starttpl:" + id,
+              "",
+              "lp-tpl",
+            ),
+          ).join("")}</div>
+        </section>
+        <section class="lp-card lp-how">
+          ${head(esc(t("lp_how_title")))}
+          <div class="lp-steps">
+            <div><span>01</span><div><b>${esc(t("lp_step1_t"))}</b><small>${esc(t("lp_step1_d"))}</small></div></div>
+            <div><span>02</span><div><b>${esc(t("lp_step2_t"))}</b><small>${esc(t("lp_step2_d"))}</small></div></div>
+            <div><span>03</span><div><b>${esc(t("lp_step3_t"))}</b><small>${esc(t("lp_step3_d"))}</small></div></div>
+          </div>
+        </section>
+        <section class="lp-card lp-plans">
+          ${head(esc(t("lp_plan_title")), "", esc(t("lp_plan_sub")))}
+          <div class="lp-plan-list">${plans.map(([n, price, desc, col]) =>
+            `<div class="lp-plan"><div><b>${esc(n)}</b><small>${esc(desc)}</small></div>${pill(price, col)}</div>`,
+          ).join("")}</div>
+          <small class="lp-note">${I("shield-check", 13)} ${esc(t("lp_plan_note"))}</small>
+        </section>
+      </div>
+      <footer class="lp-foot">
+        <span>${I("layers", 13)} ${esc(t("lp_foot_1"))}</span>
+        <span>${I("lock", 13)} ${esc(t("lp_foot_2"))}</span>
+        <span>${I("globe", 13)} ${esc(t("lp_foot_3"))}</span>
+        <span>${I("download", 13)} ${esc(t("lp_foot_4"))}</span>
+      </footer>
+    </div>
+  </div>`;
+  refresh();
+}
+
 function login(message = "") {
   if (inviteToken && inviteInfo && authMode === "invite") {
     showInvite(message);
     return;
   }
+  if (!message && authMode === "landing") {
+    landing();
+    return;
+  }
+  if (authMode === "landing") authMode = "login";
   db = null;
   modal.close();
   const isSignup = authMode === "signup";
-  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", isSignup ? "" : "active")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}</div>${
+  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top">${B(esc(t("back")), "authmode:landing", "arrow-left", "auth-back")}${langSwitch()}</div><h1>BLACK CRM</h1><p>${esc(isSignup ? t("auth_sub_signup") : t("auth_sub_login"))}</p><div class="auth-tabs">${B(esc(t("sign_in")), "authmode:login", "", isSignup ? "" : "active")}${B(esc(t("sign_up")), "authmode:signup", "", isSignup ? "active" : "")}</div>${
     isSignup
       ? `<form id="signup">${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}${field(t("business_name"), "workspaceName", "", "text", 'maxlength="80"')}${select(t("currency"), "currency", CURRENCIES, I18N.get() === "ru" ? "RUB" : "USD")}<label>${esc(t("template"))}</label>${templateCards(signupTpl)}<button class="dark">${esc(t("create_workspace"))} ${I("arrow-right")}</button></form>`
       : `<form id="login">${field(t("email"), "email", "", "email", 'autocomplete="email"')}${field(t("password"), "password", "", "password", 'autocomplete="current-password"')}<button class="dark">${esc(t("sign_in"))} ${I("arrow-right")}</button></form>`
@@ -1005,6 +1084,12 @@ async function action(key) {
   }
   if (a === "authmode") {
     authMode = s;
+    login();
+    return;
+  }
+  if (a === "starttpl") {
+    signupTpl = s;
+    authMode = "signup";
     login();
     return;
   }
