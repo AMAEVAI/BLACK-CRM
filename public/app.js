@@ -640,14 +640,16 @@ function render() {
   const ru = I18N.get() === "ru";
   const inst = installmentStats();
   const isInst = isInstallmentMode();
-  const navBtn = (label, act, ic, active = false, badge = 0, badgeCls = "") =>
-    `<button type="button" class="nav-it ${active ? "active" : ""}" data-a="${act}" title="${esc(label)}" aria-label="${esc(label)}">${I(ic, 17)}${
+  const navBtn = (label, act, ic, active = false, badge = 0, badgeCls = "") => {
+    const tip = badge > 0 ? `${label} · ${badge}` : label;
+    return `<button type="button" class="nav-it ${active ? "active" : ""}" data-a="${act}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${I(ic, 17)}${
       expanded
         ? `<span class="nav-txt">${esc(label)}</span>${badge > 0 ? `<em class="nav-badge ${badgeCls}">${badge}</em>` : ""}`
         : badge > 0
           ? `<i class="nav-dot ${badgeCls}"></i>`
           : ""
     }</button>`;
+  };
 
   const mainGroup = [
     navBtn(pageName(0), "go:0", icons[0], page === 0),
@@ -710,7 +712,7 @@ function render() {
     pageName(9),
   ];
   app.innerHTML = `<aside class="k-side ${expanded ? "wide" : ""}">
-    <button type="button" class="k-brand" data-a="${db.demo ? "go:0" : "workspaces"}">
+    <button type="button" class="k-brand" data-a="${db.demo ? "go:0" : "workspaces"}" data-tip="${esc(db.workspace.name)}" aria-label="${esc(db.workspace.name)}">
       <img width="30" src="/black.svg" alt="BLACK">
       ${expanded ? `<span class="k-brand-txt"><b>BLACK CRM</b><small>${esc(db.workspace.name)}</small></span>` : ""}
     </button>
@@ -723,7 +725,7 @@ function render() {
     <div class="k-foot">
       ${navBtn(t("help"), "help", "circle-help", false)}
       ${navBtn(pageName(7), "go:7", icons[7], page === 7)}
-      <button type="button" class="k-user" data-a="profile" title="${esc(t("profile"))}">
+      <button type="button" class="k-user" data-a="profile" data-tip="${esc(db.name + " · " + (t("role_" + db.me.role) || db.me.role))}" aria-label="${esc(t("profile"))}">
         ${avatar()}
         ${expanded ? `<span class="k-user-txt"><b>${esc(db.name)}</b><small>${esc(t("role_" + db.me.role) || db.me.role)}</small></span>` : ""}
       </button>
