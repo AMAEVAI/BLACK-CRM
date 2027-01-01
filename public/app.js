@@ -690,6 +690,40 @@ function distribution(rows) {
   return `<div class="legend">${rows.map(([n, label, c]) => `<div style="--c:${colors[c]}"><b>${num(n)}</b><small>${esc(label)}</small></div>`).join("")}</div><div class="strip">${rows.map(([n, , c]) => `<i style="background:${colors[c]};flex:${n}"></i>`).join("")}</div>`;
 }
 
+function fmtShortDate(iso) {
+  try {
+    return new Date(iso + "T00:00:00Z").toLocaleDateString(
+      I18N.get() === "ru" ? "ru-RU" : "en-US",
+      { day: "numeric", month: "short", timeZone: "UTC" },
+    );
+  } catch {
+    return iso;
+  }
+}
+
+function payCountLabel(n) {
+  if (I18N.get() === "ru") {
+    const m10 = n % 10,
+      m100 = n % 100;
+    const word =
+      m10 === 1 && m100 !== 11
+        ? "оплата"
+        : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)
+          ? "оплаты"
+          : "оплат";
+    return n + " " + word;
+  }
+  return n + " " + (n === 1 ? "payment" : "payments");
+}
+
+function periodSwitch() {
+  return `<div class="seg">${[7, 30, 90]
+    .map((n, i) =>
+      B(n + (I18N.get() === "ru" ? " д" : "d"), "period:" + i, "", days === n ? "dark" : ""),
+    )
+    .join("")}</div>`;
+}
+
 function trend() {
   const points = Array.from({ length: days }, (_, i) => ({
     date: today(days - i - 1),
@@ -703,15 +737,69 @@ function trend() {
     if (age >= 0 && age < days) points[days - 1 - age].value += x.cents;
     else if (age >= days && age < days * 2) prev += x.cents;
   }
-  const max = Math.max(1, ...points.map((x) => x.value)),
+  const max = Math.max(0, ...points.map((x) => x.value)),
+    scale = max || 10000,
     total = points.reduce((s, x) => s + x.value, 0),
+    activeDays = points.filter((x) => x.value > 0).length,
     selected = points[days - 1 - day] || points.at(-1),
-    mean = total / days,
-    count = db.payments.filter((x) => x.day === selected.date).length;
+    mean = Math.round(total / days),
+    count = db.payments.filter((x) => x.day === selected.date).length,
+    ru = I18N.get() === "ru";
+  const avgLine =
+    activeDays >= 2
+      ? `<div class="average" style="bottom:${(100 * mean) / scale}%"></div>`
+      : "";
   return {
     total,
     prev,
-    chart: `<div class="revenue"><div class="detail">${selected.date}<strong>${usd(selected.value)}</strong><small>${count} · ${esc(db.workspace.currency)}</small></div><div class="plot"><div class="bars day">${total ? '<div class="average" style="bottom:' + (100 * mean) / max + '%"><span>' + esc(usd(Math.round(mean))) + "</span></div>" : ""}${points.map(({ date, value }, i) => B(`<i style="height:${Math.max(1, (100 * value) / max)}%"></i>`, "day:" + (days - 1 - i), "", date === selected.date ? "chosen" : "", date + " · " + usd(value))).join("")}</div>${axis([points[0].date, points[Math.floor(days / 2)].date, today()])}</div></div>`,
+    chart: `<div class="revenue">
+      <div class="detail">
+        <div class="detail-top">
+          <small>${esc(fmtShortDate(selected.date))}</small>
+          <strong>${usd(selected.value)}</strong>
+          <small>${esc(payCountLabel(count))}</small>
+        </div>
+        <div class="detail-stats">
+          <div><small>${ru ? "За период" : "Period total"}</small><b>${usd(total)}</b></div>
+          <div><small>${ru ? "В среднем/день" : "Daily avg"}</small><b>${usd(mean)}</b></div>
+        </div>
+      </div>
+      <div class="plot">
+        <div class="plot-area">
+          <div class="y-grid">
+            <span><small>${max ? esc(usd(max)) : ""}</small></span>
+            <span><small>${max ? esc(usd(Math.round(max / 2))) : ""}</small></span>
+            <span><small>${esc(usd(0))}</small></span>
+          </div>
+          <div class="bars day ${days === 90 ? "dense" : ""}">
+            ${avgLine}
+            ${points
+              .map(({ date, value }, i) => {
+                const pct = value ? Math.max(4, (100 * value) / scale) : 0;
+                const cls = [
+                  date === selected.date ? "chosen" : "",
+                  value > 0 ? "has" : "zero",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return B(
+                  `<i style="height:${value ? pct : 2}%"></i>`,
+                  "day:" + (days - 1 - i),
+                  "",
+                  cls,
+                  fmtShortDate(date) + " · " + usd(value),
+                );
+              })
+              .join("")}
+          </div>
+        </div>
+        ${axis([
+          fmtShortDate(points[0].date),
+          fmtShortDate(points[Math.floor(days / 2)].date),
+          fmtShortDate(today()),
+        ])}
+      </div>
+    </div>`,
   };
 }
 
@@ -1014,7 +1102,7 @@ function payTable() {
 function metrics() {
   const { total, prev, chart } = trend();
   return (
-    `<div class="grid metric">${card(t("daily_payments"), chart, link("range"), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
+    `<div class="grid metric">${card(t("daily_payments"), chart, periodSwitch(), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
     card(
       t("payment_ledger"),
       payTable(),
