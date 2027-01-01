@@ -94,10 +94,22 @@ const TEMPLATE_UI = {
   },
 };
 const tu = (k) => {
+  const custom = db?.workspace?.cfg?.labels?.[k];
+  if (custom) return custom;
   const tpl = db?.workspace?.template || "blank";
   const lang = I18N.get() === "ru" ? "ru" : "en";
   return TEMPLATE_UI[tpl]?.[lang]?.[k] || TEMPLATE_UI.blank[lang][k];
 };
+const useHealth = () => db?.workspace?.cfg?.use_health !== false;
+const memberName = (id) =>
+  id ? db?.members?.find((m) => m.id === id)?.name || "" : "";
+const memberOpts = () => [
+  ["", "Без ответственного"],
+  ...(db?.members || []).map((m) => [m.id, m.name]),
+];
+let dealFilter = "all",
+  clientAssignee = "all",
+  clientFieldFilters = {};
 const pageName = (i) =>
   i === 8
     ? tu("clients")
@@ -1341,12 +1353,19 @@ function insights() {
         [t("inst_active"), inst.activeCount, "go:1", usd(inst.balanceCents), "briefcase-business"],
         [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
       ]
-    : [
-        [t("at_risk"), risk().length, "risk", t("accounts"), "triangle-alert"],
-        [t("unrated"), s.accounts - s.rated, "unrated", t("review"), "users"],
-        [t("pending_approvals"), pending().length, "go:4", t("agents"), "shield"],
-        [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
-      ];
+    : useHealth()
+      ? [
+          [t("at_risk"), risk().length, "risk", t("accounts"), "triangle-alert"],
+          [t("unrated"), s.accounts - s.rated, "unrated", t("review"), "users"],
+          [t("pending_approvals"), pending().length, "go:4", t("agents"), "shield"],
+          [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
+        ]
+      : [
+          [tu("clients"), db.accounts.length, "go:8", t("all"), "users"],
+          [tu("deals") || tu("nav1"), db.deals.length, "go:1", usd(db.deals.reduce((n, d) => n + d.cents, 0)), "briefcase-business"],
+          [t("pending_approvals"), pending().length, "go:4", t("agents"), "shield"],
+          [t("open_tasks"), s.openTasks, "tasks", t("tasks"), "check-square"],
+        ];
   const sideCard = isInstallmentMode()
     ? card(
         t("inst_debtors"),
@@ -1361,7 +1380,15 @@ function insights() {
         link("debtors"),
         usd(inst.overdueCents),
       )
-    : card(t("needs_attention"), accountList(risk().slice(0, 12)), link("risk"), esc(t("health_below")));
+    : useHealth()
+      ? card(t("needs_attention"), accountList(risk().slice(0, 12)), link("risk"), esc(t("health_below")))
+      : card(
+          "Недавние оплаты",
+          db.payments.slice(0, 8).map((p) =>
+            `<div class="row line"><span>${esc(db.accounts.find((a) => a.id === p.account)?.name || "—")}<small>${esc(p.day)}</small></span>${pill(usd(p.cents, p.currency || db.workspace.currency), "green")}</div>`,
+          ).join("") || empty(esc(t("no_records"))),
+          link("go:2"),
+        );
   return (
     kpis(rowKpis) +
     pipeline() +
@@ -1371,13 +1398,23 @@ function insights() {
 
 function pipeline() {
   const stages = stagesList();
+  const cardFields = fieldDefs("deal").filter((f) => f.show_card);
+  const filteredDeals = db.deals.filter((d) =>
+    dealFilter === "all"
+      ? true
+      : dealFilter === "mine"
+        ? d.assignee === db.me.id
+        : dealFilter === "none"
+          ? !d.assignee
+          : d.assignee === dealFilter,
+  );
   const amount = (items) => usd(items.reduce((sum, d) => sum + d.cents, 0));
   const openIds = new Set(stages.filter((s) => s.kind === "open").map((s) => s.id));
-  const open = db.deals.filter((d) => openIds.has(d.stage));
+  const open = filteredDeals.filter((d) => openIds.has(d.stage));
   const nowDay = today();
   const board = stages
     .map((stage) => {
-      const items = db.deals.filter((x) => x.stage === stage.id);
+      const items = filteredDeals.filter((x) => x.stage === stage.id);
       return `<div class="lane" data-stage="${esc(stage.id)}" data-color="${esc(stage.color)}"><div class="row"><b class="lane-title"><i class="stage-dot"></i>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => {
         const plan = x.meta?._plan;
         let badge = "";
@@ -1386,6 +1423,21 @@ function pipeline() {
           const late = plan.schedule.some((r) => (r.paid_cents || 0) < r.cents && r.due < nowDay);
           badge = `<span class="deal-badge ${late ? "late" : ""}">${paid}/${plan.schedule.length}${late ? " · " + esc(t("inst_late_st")) : ""}</span>`;
         }
+        const extra = cardFields
+          .map((f) => {
+            const val = x.meta?.[f.key];
+            if (val === undefined || val === "" || (Array.isArray(val) && !val.length)) return "";
+            const txt =
+              f.type === "boolean"
+                ? val ? f.label : ""
+                : Array.isArray(val)
+                  ? val.join(", ")
+                  : String(val);
+            return txt ? `<small class="card-meta">${esc(txt)}</small>` : "";
+          })
+          .join("");
+        const mName = memberName(x.assignee);
+        const lostTag = x.lost_reason ? `<small class="card-meta">${esc(x.lost_reason)}</small>` : "";
         return B(
           esc(x.name) +
             "<small>" +
@@ -1394,7 +1446,10 @@ function pipeline() {
             usd(x.cents) +
             " · " +
             x.close_day +
+            (mName ? " · " + esc(mName) : "") +
             "</small>" +
+            extra +
+            lostTag +
             badge,
           "deal:" + db.deals.indexOf(x),
           "",
@@ -1403,10 +1458,20 @@ function pipeline() {
       }).join("")}${write ? B(esc(t("add")), "dealstage:" + stage.id, "plus", "lane-add") : ""}</div>`;
     })
     .join("");
+  const filterBar =
+    (db.members?.length || 0) > 1
+      ? `<select class="mini-select" id="dealOwnerFilter" aria-label="Ответственный">
+          <option value="all" ${dealFilter === "all" ? "selected" : ""}>Все сделки</option>
+          <option value="mine" ${dealFilter === "mine" ? "selected" : ""}>Мои</option>
+          <option value="none" ${dealFilter === "none" ? "selected" : ""}>Без ответств.</option>
+          ${db.members.map((m) => `<option value="${esc(m.id)}" ${dealFilter === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
+        </select>`
+      : "";
   return card(
     tu("board"),
     '<div class="board">' + board + "</div>",
-    (owner ? B(esc(t("manage_setup")), "bizsetup", "sliders-horizontal") : "") +
+    filterBar +
+      (owner ? B("Настроить", "openbuilder", "sliders-horizontal") : "") +
       B(esc(t("export")), "dealCSV", "download"),
     esc(t("pipeline_sub", { amount: amount(open) })),
   );
@@ -1759,32 +1824,46 @@ function flows() {
       )
     );
   const idx = db.rules.indexOf(x);
+  const targetStageName = x.target ? stageById(x.target)?.name || x.target : "любой этап";
   const whenText =
     {
       Created: t("rule_when_created"),
       Decline: t("rule_when_decline"),
       PaymentSoon: t("rule_when_soon"),
       PaymentOverdue: t("rule_when_overdue"),
+      StageEnter: "Сделка перешла на этап",
+      DealStale: "Сделка без движения",
+      PaymentReceived: "Получена оплата",
     }[x.event] || x.event;
   const ifText =
     x.event === "PaymentSoon"
       ? t("rule_if_soon", { n: x.threshold })
       : x.event === "PaymentOverdue"
         ? t("rule_if_overdue", { n: x.threshold })
-        : x.threshold === 101
-          ? t("rule_if_all")
-          : t("rule_if_below", { n: x.threshold });
+        : x.event === "StageEnter"
+          ? targetStageName
+          : x.event === "DealStale"
+            ? `${x.threshold} дн. · ${targetStageName}`
+            : x.event === "PaymentReceived"
+              ? x.action === "MoveStage" && x.target
+                ? "Перевести → " + targetStageName
+                : "Каждая оплата"
+              : x.threshold === 101
+                ? t("rule_if_all")
+                : t("rule_if_below", { n: x.threshold });
   const revText =
     x.action === "Reminder"
       ? t("rule_review_rem")
-      : x.review
-        ? t("rule_review_yes")
-        : t("rule_review_no");
+      : x.action === "MoveStage"
+        ? "Автоматически"
+        : x.review
+          ? t("rule_review_yes")
+          : t("rule_review_no");
   const nodes = [
     [t("rule_when"), whenText],
     [t("rule_if"), ifText],
     [t("rule_review"), revText],
-    [t("rule_then"), actLabel(x.action)],
+    [t("rule_then"), x.action === "MoveStage" ? "Сменить этап → " + targetStageName : actLabel(x.action)],
   ];
   return (
     remBlock +
@@ -1880,14 +1959,32 @@ function settings() {
   const activeMods = Array.isArray(db.workspace.cfg?.modules)
     ? db.workspace.cfg.modules
     : CRM_MODULES.map((m) => m[0]);
+  const hasAnyProvider =
+    db.canConnect || Object.values(db.features || {}).some(Boolean);
+  const intakeUrl = db.workspace.intake_token
+    ? location.origin + "/lead/" + db.workspace.intake_token
+    : "";
+  const webhookUrl = db.workspace.intake_token
+    ? location.origin + "/api/intake/" + db.workspace.intake_token
+    : "";
   return `<div class="two"><div class="stack">
  ${owner ? card(
    "Конструктор CRM",
-   `<p>Собирайте рабочее пространство под себя: включайте или убирайте разделы, этапы воронки, поля карточек и автоправила.</p>
+   `<p>Единая настройка под ваш бизнес: разделы, названия («Клиенты / Ученики»), этапы воронки, поля карточек и таблиц, права менеджеров и рейтинг.</p>
+   <div class="tools">${pill(db.workspace.currency, "blue")}${pill("Этапов: " + stagesList().length, "purple")}${pill("Полей: " + (fieldDefs("account").length + fieldDefs("deal").length))}${db.workspace.cfg?.own_only ? pill("Только свои сделки", "orange") : ""}${useHealth() ? "" : pill("Без рейтинга")}</div>
    <div class="bld-active-pills">${CRM_MODULES.filter(([id]) => activeMods.includes(id)).map(([, , lbl]) => pill(lbl, "blue")).join("")}</div>
    ${B("Открыть конструктор", "openbuilder", "layout-grid", "dark")}`,
    "",
-   `${activeMods.length} из ${CRM_MODULES.length} разделов включено`,
+   `${esc(db.workspace.name)} · ${activeMods.length} из ${CRM_MODULES.length} разделов`,
+   "summary",
+ ) : ""}
+ ${owner ? card(
+   "Форма заявок и Webhook",
+   `<p>Принимайте заявки с сайта, рекламы или бота прямо в первый этап воронки — без ручного ввода.</p>
+   <div class="row"><small>Публичная форма</small>${toggle(!!db.workspace.cfg?.intake_enabled, "intake:toggle")}</div>
+   ${intakeUrl ? `<div class="intake-box"><small>Ссылка на форму:</small><div class="tools"><code class="intake-url">${esc(intakeUrl)}</code><a class="btn-link" href="${esc(intakeUrl)}" target="_blank" rel="noreferrer">Открыть</a>${B("Коп.", "intake:copyform", "copy", "mini-act")}</div><small>Webhook (POST JSON):</small><div class="tools"><code class="intake-url">${esc(webhookUrl)}</code>${B("Коп.", "intake:copyhook", "copy", "mini-act")}${B("Новый ключ", "intake:regen", "refresh-cw", "mini-act")}</div></div>` : `<small>Включите переключатель выше, чтобы получить ссылку на форму и webhook.</small>`}`,
+   "",
+   db.workspace.cfg?.intake_enabled ? "Приём заявок включён" : "Выключено",
    "summary",
  ) : ""}
  ${owner ? card(
@@ -1903,18 +2000,6 @@ function settings() {
    "Подписка SaaS · РФ и Европа",
    "summary",
  ) : ""}
- ${card(
-   t("business_setup"),
-   head(esc(db.workspace.name), pill(db.workspace.currency, "blue") + pill(t("plan_badge", { plan: db.workspace.plan }), "purple")) +
-     `<p>${esc(t("pipeline_stages"))}: ${stagesList().map((s) => esc(s.name)).join(" → ")}</p>` +
-     `<p>${esc(t("account_fields"))}: ${fieldDefs("account").length} · ${esc(t("deal_fields"))}: ${fieldDefs("deal").length}</p>` +
-     (owner
-       ? B(esc(t("manage_setup")), "bizsetup", "sliders-horizontal", "dark")
-       : ""),
-   "",
-   esc(t("business_setup_sub")),
-   "summary",
- )}
  ${owner ? card(
    t("apply_preset"),
    `<div class="preset-grid">${TEMPLATE_IDS.map((id) =>
@@ -1929,7 +2014,7 @@ function settings() {
    esc(t("apply_preset_sub")),
    "summary",
  ) : ""}
- ${owner ? card(
+ ${owner && isInstallmentMode() ? card(
    t("cfg_title"),
    `<p>${esc(t("cfg_sub"))}</p><small>${esc(t("calc_rounding"))}: ${wsCfg().rounding ? wsCfg().rounding + " " + esc(db.workspace.currency) : esc(t("calc_round_none"))} · ${esc(t("cfg_reqs"))}: ${wsCfg().requisites.length}${wsCfg().quiet_enabled ? ` · ${wsCfg().quiet_from}:00–${wsCfg().quiet_to}:00 UTC` : ""}</small>` +
      B(esc(t("manage_setup")), "editcfg", "sliders-horizontal", "dark"),
@@ -1937,14 +2022,15 @@ function settings() {
    "",
    "summary",
  ) : ""}
- ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
+ ${card(t("scheduled_jobs"), (hasAnyProvider ? head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) : "") + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
 </div><div class="stack">
  ${card(t("my_profile"), head(esc(db.name), pill(t("role_" + db.me.role) || db.me.role)) + `<small>${esc(formatLoginId(db.me.email))}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
  ${owner ? card("Ссылка для партнёра", `<p>Одноразовая ссылка без ввода email — партнёр сам создаст вход и увидит CRM изнутри (действует 7 дней).</p><div class="tools">${B("Ссылка: только просмотр", "partnerlink:Viewer", "copy", "dark")}${B("Ссылка: редактор", "partnerlink:Editor", "copy")}</div>`, "", "Гостевой / партнёрский доступ", "summary") : ""}
  ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(t("role_" + m.role) || m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x", "mini-act")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email === "*partner*" ? "Партнёрская ссылка" : inv.email), pill(t("role_" + inv.role) || inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x", "mini-act"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
- ${card(
+ ${hasAnyProvider ? card(
    t("data_sources"),
    Object.entries(db.features)
+     .filter(([, on]) => on || db.canConnect)
      .map(([k, on]) =>
        head(
          k === "AI" ? "Workers AI" : k,
@@ -1958,7 +2044,7 @@ function settings() {
    "",
    "",
    "summary",
- )}
+ ) : ""}
  ${card(t("accounts"), B(esc(t("export")) + " CSV", "accountsCSV", "download") + B(esc(t("import")), "import", "upload") + B(esc(t("manage")), "clients", "users") + B(esc(t("new_workspace")), "newws", "plus"))}
 </div></div>`;
 }
@@ -1972,19 +2058,36 @@ function select(label, name, items, v) {
     .join("")}</select></label>`;
 }
 
+const FIELD_TYPE_OPTIONS = [
+  ["text", "Текст"],
+  ["textarea", "Абзац"],
+  ["phone", "Телефон"],
+  ["number", "Число"],
+  ["date", "Дата"],
+  ["select", "Список"],
+  ["multiselect", "Мультивыбор"],
+  ["boolean", "Да / Нет"],
+];
+
 function renderCustomInputs(entity, meta = {}) {
   const defs = fieldDefs(entity);
   if (!defs.length) return "";
   return `<div class="detail-block"><small>${esc(t("custom_fields"))}</small>${defs
     .map((f) => {
-      const val = meta?.[f.key] ?? "";
+      const val = meta?.[f.key] ?? (f.type === "multiselect" ? [] : "");
       const name = "meta__" + f.key;
       const req = f.required ? "required" : "";
       if (f.type === "select")
         return `<label>${esc(f.label)}<select name="${name}" ${req}><option value="">—</option>${f.options.map((o) => `<option value="${esc(o)}" ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      if (f.type === "multiselect") {
+        const picked = new Set(Array.isArray(val) ? val : []);
+        return `<div class="ms-field"><small>${esc(f.label)}</small><div class="ms-chips">${f.options.map((o) => `<label class="ms-chip"><input type="checkbox" name="${name}" value="${esc(o)}" ${picked.has(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}</div></div>`;
+      }
+      if (f.type === "textarea")
+        return `<label>${esc(f.label)}<textarea name="${name}" rows="3" maxlength="2000" ${req}>${esc(val)}</textarea></label>`;
       if (f.type === "boolean")
         return `<label class="check-line"><input type="checkbox" name="${name}" ${val === true ? "checked" : ""}>${esc(f.label)}</label>`;
-      const type = f.type === "number" ? "number" : f.type === "date" ? "date" : "text";
+      const type = f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "phone" ? "tel" : "text";
       return `<label>${esc(f.label)}<input name="${name}" type="${type}" ${f.type === "number" ? 'step="any"' : ""} value="${esc(val)}" ${req}></label>`;
     })
     .join("")}</div>`;
@@ -1994,6 +2097,12 @@ function collectMeta(entity, form) {
   const defs = fieldDefs(entity);
   const meta = {};
   for (const f of defs) {
+    if (f.type === "multiselect") {
+      const els = form.querySelectorAll(`[name="meta__${CSS.escape(f.key)}"]`);
+      const arr = [...els].filter((el) => el.checked).map((el) => el.value);
+      if (arr.length) meta[f.key] = arr;
+      continue;
+    }
     const el = form.elements["meta__" + f.key];
     if (!el) continue;
     if (f.type === "boolean") {
@@ -2008,13 +2117,20 @@ function collectMeta(entity, form) {
 }
 
 function renderMetaSummary(entity, meta = {}) {
-  const defs = fieldDefs(entity).filter((f) => meta[f.key] !== undefined && meta[f.key] !== "");
+  const defs = fieldDefs(entity).filter((f) => {
+    const v = meta[f.key];
+    return v !== undefined && v !== "" && !(Array.isArray(v) && !v.length);
+  });
   if (!defs.length) return "";
   return `<div class="meta-grid">${defs
     .map(
       (f) =>
         `<div class="meta-item"><small>${esc(f.label)}</small><b>${esc(
-          f.type === "boolean" ? (meta[f.key] ? t("yes") : t("no")) : meta[f.key],
+          f.type === "boolean"
+            ? meta[f.key] ? t("yes") : t("no")
+            : Array.isArray(meta[f.key])
+              ? meta[f.key].join(", ")
+              : meta[f.key],
         )}</b></div>`,
     )
     .join("")}</div>`;
@@ -2033,6 +2149,9 @@ function openBuilder(firstRun = false) {
   const recipeIds = new Set();
   let curName = db.workspace.name;
   let curCurrency = db.workspace.currency;
+  let curUseHealth = db.workspace.cfg?.use_health !== false;
+  let curOwnOnly = !!db.workspace.cfg?.own_only;
+  const labels = { ...(db.workspace.cfg?.labels || {}) };
   const colorMeta = [
     ["purple", "Фиолетовый", "#7c5cff"],
     ["blue", "Синий", "#2f7df6"],
@@ -2051,12 +2170,23 @@ function openBuilder(firstRun = false) {
 
   const hasField = (ent, key) => fields[ent].some((f) => f.key === key);
 
+  const move = (arr, idx, dir) => {
+    const target = idx + dir;
+    if (target < 0 || target >= arr.length) return;
+    [arr[idx], arr[target]] = [arr[target], arr[idx]];
+  };
+
   const paint = () => {
     const syncDraft = () => {
       const form = $("#builderForm");
       if (!form) return;
       curName = form.name.value;
       curCurrency = form.currency.value;
+      curUseHealth = !!form.use_health?.checked;
+      curOwnOnly = !!form.own_only?.checked;
+      for (const k of ["clients", "newClient", "deals", "newDeal"]) {
+        if (form.elements["lbl_" + k]) labels[k] = form.elements["lbl_" + k].value.trim();
+      }
       form.querySelectorAll("[data-si]").forEach((row) => {
         const s = stages[Number(row.dataset.si)];
         if (!s) return;
@@ -2069,7 +2199,9 @@ function openBuilder(firstRun = false) {
         f.label = row.querySelector('[data-ff="label"]').value;
         f.type = row.querySelector('[data-ff="type"]').value;
         f.required = row.querySelector('[data-ff="required"]').checked;
-        if (f.type === "select")
+        f.show_card = !!row.querySelector('[data-ff="show_card"]')?.checked;
+        f.show_table = !!row.querySelector('[data-ff="show_table"]')?.checked;
+        if (f.type === "select" || f.type === "multiselect")
           f.options = row
             .querySelector('[data-ff="options"]')
             .value.split(",")
@@ -2083,6 +2215,7 @@ function openBuilder(firstRun = false) {
     const showAuto = mods.has("automations");
     const stageRow = (s, i) =>
       `<div class="setup-row" data-si="${i}" data-color="${esc(s.color)}">
+        <div class="move-btns"><button type="button" class="square mini-act" data-smov="${i}:-1" title="Вверх">↑</button><button type="button" class="square mini-act" data-smov="${i}:1" title="Вниз">↓</button></div>
         <input data-sf="name" value="${esc(s.name)}" maxlength="40" placeholder="Название этапа" required>
         <select data-sf="kind">${["open", "won", "lost"].map((k) => `<option value="${k}" ${s.kind === k ? "selected" : ""}>${esc(t("kind_" + k))}</option>`).join("")}</select>
         <div class="color-swatches" role="radiogroup" aria-label="Цвет этапа">
@@ -2091,11 +2224,15 @@ function openBuilder(firstRun = false) {
         <button type="button" class="square" data-sdel="${i}">${I("trash")}</button>
       </div>`;
     const fieldRow = (entity, f, i) =>
-      `<div class="field-row" data-ent="${entity}" data-fi="${i}">
+      `<div class="field-row bld-field-row" data-ent="${entity}" data-fi="${i}">
+        <div class="move-btns"><button type="button" class="square mini-act" data-fmov="${entity}:${i}:-1" title="Вверх">↑</button><button type="button" class="square mini-act" data-fmov="${entity}:${i}:1" title="Вниз">↓</button></div>
         <input data-ff="label" value="${esc(f.label)}" maxlength="48" placeholder="Название поля" required>
-        <select data-ff="type">${["text", "number", "date", "select", "boolean"].map((tp) => `<option value="${tp}" ${f.type === tp ? "selected" : ""}>${esc(t("type_" + tp))}</option>`).join("")}</select>
-        <input data-ff="options" value="${esc((f.options || []).join(", "))}" placeholder="Варианты через запятую" ${f.type === "select" ? "" : "disabled"}>
-        <label class="check-line"><input type="checkbox" data-ff="required" ${f.required ? "checked" : ""}>*</label>
+        <select data-ff="type">${FIELD_TYPE_OPTIONS.map(([tp, lbl]) => `<option value="${tp}" ${f.type === tp ? "selected" : ""}>${esc(lbl)}</option>`).join("")}</select>
+        <input data-ff="options" value="${esc((f.options || []).join(", "))}" placeholder="Варианты через запятую" ${f.type === "select" || f.type === "multiselect" ? "" : "disabled"}>
+        <div class="bld-flags">
+          <label class="check-line" title="Обязательное поле"><input type="checkbox" data-ff="required" ${f.required ? "checked" : ""}>Обяз.</label>
+          ${entity === "deal" ? `<label class="check-line" title="Показывать на карточке канбана"><input type="checkbox" data-ff="show_card" ${f.show_card ? "checked" : ""}>Карт.</label>` : `<label class="check-line" title="Колонка в таблице клиентов"><input type="checkbox" data-ff="show_table" ${f.show_table ? "checked" : ""}>Табл.</label>`}
+        </div>
         <button type="button" class="square" data-fdel="${entity}:${i}">${I("trash")}</button>
       </div>`;
 
@@ -2106,11 +2243,24 @@ function openBuilder(firstRun = false) {
         B("", "close", "x", "square", t("close")),
       ) +
       `<form class="setup-form" id="builderForm">
-        <p class="bld-lead">${firstRun ? "Вы выбрали «Пустую CRM». Отметьте нужные разделы, этапы и поля — всё лишнее будет скрыто, а поменять набор можно в любой момент в Настройках." : "Включите нужные разделы, настройте этапы и поля карточек. Существующие клиенты и оплаты сохранятся."}</p>
+        <p class="bld-lead">${firstRun ? "Вы выбрали «Пустую CRM». Отметьте нужные разделы, названия, этапы и поля — всё лишнее скроется, а поменять набор можно в любой момент в Настройках." : "Единая настройка под ваш бизнес: разделы, словарь, этапы, поля карточек и права команды."}</p>
         <div class="two">
           ${field("Название бизнеса", "name", curName, "text", 'maxlength="80"')}
           ${select("Валюта", "currency", CURRENCIES, curCurrency)}
         </div>
+        <div class="bld-toggles">
+          <label class="check-line"><input type="checkbox" name="use_health" ${curUseHealth ? "checked" : ""}>Показывать рейтинг клиентов (0–100) и риски</label>
+          <label class="check-line"><input type="checkbox" name="own_only" ${curOwnOnly ? "checked" : ""}>Менеджеры видят только свои клиенты и сделки</label>
+        </div>
+        <details class="k-more">
+          <summary>Свои названия разделов (например: Ученики, Записи, Заказ-наряды)</summary>
+          <div class="k-more-body inst-grid">
+            <label>Клиенты (мн. число)<input name="lbl_clients" maxlength="32" value="${esc(labels.clients || "")}" placeholder="По умолчанию: Клиенты"></label>
+            <label>Кнопка нового клиента<input name="lbl_newClient" maxlength="32" value="${esc(labels.newClient || "")}" placeholder="Добавить клиента"></label>
+            <label>Сделки (мн. число)<input name="lbl_deals" maxlength="32" value="${esc(labels.deals || "")}" placeholder="Сделки"></label>
+            <label>Кнопка новой сделки<input name="lbl_newDeal" maxlength="32" value="${esc(labels.newDeal || "")}" placeholder="Новая сделка"></label>
+          </div>
+        </details>
         <div class="detail-block">
           ${head("1. Разделы CRM", `<small>${mods.size} из ${CRM_MODULES.length}</small>`)}
           <div class="bld-presets">
@@ -2133,12 +2283,12 @@ function openBuilder(firstRun = false) {
         </div>` : ""}
         <div class="detail-block">
           ${head(showStages ? "3. Поля карточек" : "2. Поля карточек", '<div class="tools"><button type="button" id="bldAddAcc">' + I("plus") + 'Поле клиента</button><button type="button" id="bldAddDeal">' + I("plus") + "Поле сделки</button></div>")}
-          <small>Быстро добавить готовые поля:</small>
+          <small>Быстро добавить готовые поля (до 15 на каждую сущность):</small>
           <div class="bld-chips">
             ${FIELD_CHIPS.map(([ent, key, label], idx) => `<button type="button" class="${hasField(ent, key) ? "on" : ""}" data-bchip="${idx}">${hasField(ent, key) ? "✓ " : "+ "}${esc(label)} <em>${ent === "account" ? "клиент" : "сделка"}</em></button>`).join("")}
           </div>
-          ${fields.account.length ? `<small class="bld-sub">Клиент</small>${fields.account.map((f, i) => fieldRow("account", f, i)).join("")}` : ""}
-          ${fields.deal.length ? `<small class="bld-sub">Сделка</small>${fields.deal.map((f, i) => fieldRow("deal", f, i)).join("")}` : ""}
+          ${fields.account.length ? `<small class="bld-sub">Клиент (${fields.account.length}/15)</small>${fields.account.map((f, i) => fieldRow("account", f, i)).join("")}` : ""}
+          ${fields.deal.length ? `<small class="bld-sub">Сделка (${fields.deal.length}/15)</small>${fields.deal.map((f, i) => fieldRow("deal", f, i)).join("")}` : ""}
           ${!fields.account.length && !fields.deal.length ? "<small>Пока нет доп. полей — выберите готовые выше или добавьте своё.</small>" : ""}
         </div>
         ${showAuto && (db.recipes || []).length ? `<div class="detail-block">
@@ -2190,12 +2340,13 @@ function openBuilder(firstRun = false) {
         const [ent, key, label, type, options] = FIELD_CHIPS[Number(btn.dataset.bchip)];
         const existingIdx = fields[ent].findIndex((f) => f.key === key);
         if (existingIdx >= 0) fields[ent].splice(existingIdx, 1);
-        else if (fields[ent].length < 20)
+        else if (fields[ent].length < 15)
           fields[ent].push(
             options
-              ? { key, label, type, options: [...options], required: false }
-              : { key, label, type, required: false },
+              ? { key, label, type, options: [...options], required: false, show_card: ent === "deal", show_table: ent === "account" }
+              : { key, label, type, required: false, show_card: ent === "deal", show_table: ent === "account" },
           );
+        else toast("Максимум 15 полей");
         paint();
       };
     });
@@ -2209,7 +2360,7 @@ function openBuilder(firstRun = false) {
     if (addStageBtn)
       addStageBtn.onclick = () => {
         syncDraft();
-        if (stages.length >= 12) return;
+        if (stages.length >= 12) return toast("Максимум 12 этапов");
         stages.push({
           id: slugId("stage", "new"),
           name: "Новый этап",
@@ -2220,26 +2371,44 @@ function openBuilder(firstRun = false) {
       };
     $("#bldAddAcc").onclick = () => {
       syncDraft();
-      if (fields.account.length >= 20) return;
+      if (fields.account.length >= 15) return toast("Максимум 15 полей");
       fields.account.push({
         key: slugId("acc", "field"),
         label: "Поле клиента",
         type: "text",
         required: false,
+        show_table: false,
       });
       paint();
     };
     $("#bldAddDeal").onclick = () => {
       syncDraft();
-      if (fields.deal.length >= 20) return;
+      if (fields.deal.length >= 15) return toast("Максимум 15 полей");
       fields.deal.push({
         key: slugId("deal", "field"),
         label: "Поле сделки",
         type: "text",
         required: false,
+        show_card: false,
       });
       paint();
     };
+    modal.querySelectorAll("[data-smov]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [idx, dir] = btn.dataset.smov.split(":").map(Number);
+        move(stages, idx, dir);
+        paint();
+      };
+    });
+    modal.querySelectorAll("[data-fmov]").forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const [ent, idx, dir] = btn.dataset.fmov.split(":");
+        move(fields[ent], Number(idx), Number(dir));
+        paint();
+      };
+    });
     modal.querySelectorAll("[data-scol]").forEach((btn) => {
       btn.onclick = () => {
         syncDraft();
@@ -2251,7 +2420,7 @@ function openBuilder(firstRun = false) {
     modal.querySelectorAll("[data-sdel]").forEach((btn) => {
       btn.onclick = () => {
         syncDraft();
-        if (stages.length <= 2) return toast("Нужно минимум 2 этапа");
+        if (stages.length <= 3) return toast("Нужно минимум 3 этапа");
         stages.splice(Number(btn.dataset.sdel), 1);
         paint();
       };
@@ -2282,12 +2451,17 @@ function openBuilder(firstRun = false) {
     $("#builderForm").onsubmit = (e) => {
       e.preventDefault();
       syncDraft();
+      if (stages.length < 3) return toast("Нужно минимум 3 этапа");
       if (!stages.some((s) => s.kind === "open"))
         return toast("Нужен хотя бы один рабочий этап");
       if (!stages.some((s) => s.kind === "won"))
         return toast("Нужен хотя бы один этап успеха");
       if (!stages.some((s) => s.kind === "lost"))
         return toast("Нужен хотя бы один этап отказа");
+      const cleanLabels = {};
+      for (const [k, v] of Object.entries(labels)) {
+        if (v && v.trim()) cleanLabels[k] = v.trim();
+      }
       modal.close();
       commit(
         "workspace/settings",
@@ -2296,7 +2470,13 @@ function openBuilder(firstRun = false) {
           currency: curCurrency,
           stages,
           fields,
-          cfg: { modules: [...mods], builder_done: true },
+          cfg: {
+            modules: [...mods],
+            builder_done: true,
+            use_health: curUseHealth,
+            own_only: curOwnOnly,
+            labels: cleanLabels,
+          },
           recipe_ids: [...recipeIds],
         },
         () => {
@@ -2304,167 +2484,6 @@ function openBuilder(firstRun = false) {
           location.hash = slugs[page];
           render();
         },
-      );
-    };
-  };
-  paint();
-}
-
-function openBusinessSetup() {
-  const stages = db.workspace.stages.map((s) => ({ ...s }));
-  const fields = {
-    account: db.workspace.fields.account.map((f) => ({ ...f })),
-    deal: db.workspace.fields.deal.map((f) => ({ ...f })),
-  };
-  let curName = db.workspace.name;
-  let curCurrency = db.workspace.currency;
-
-  const colorMeta = [
-    ["purple", "Фиолетовый", "#7c5cff"],
-    ["blue", "Синий", "#2f7df6"],
-    ["orange", "Оранжевый", "#f59e0b"],
-    ["green", "Зелёный", "#16a34a"],
-    ["red", "Красный", "#ef4444"],
-  ];
-
-  const paint = () => {
-    const stageRow = (s, i) =>
-      `<div class="setup-row" data-si="${i}" data-color="${esc(s.color)}">
-        <input data-sf="name" value="${esc(s.name)}" maxlength="40" placeholder="${esc(t("stage_name"))}" required>
-        <select data-sf="kind">${["open", "won", "lost"].map((k) => `<option value="${k}" ${s.kind === k ? "selected" : ""}>${esc(t("kind_" + k))}</option>`).join("")}</select>
-        <div class="color-swatches" role="radiogroup" aria-label="Цвет этапа">
-          ${colorMeta.map(([cid, label, hex]) => `<button type="button" class="swatch ${s.color === cid ? "on" : ""}" style="--sw:${hex}" data-scol="${i}:${cid}" title="${label}" aria-label="${label}" aria-checked="${s.color === cid}"></button>`).join("")}
-        </div>
-        <button type="button" class="square" data-sdel="${i}">${I("trash")}</button>
-      </div>`;
-    const fieldRow = (entity, f, i) =>
-      `<div class="field-row" data-ent="${entity}" data-fi="${i}">
-        <input data-ff="label" value="${esc(f.label)}" maxlength="48" placeholder="${esc(t("field_label"))}" required>
-        <select data-ff="type">${["text", "number", "date", "select", "boolean"].map((tp) => `<option value="${tp}" ${f.type === tp ? "selected" : ""}>${esc(t("type_" + tp))}</option>`).join("")}</select>
-        <input data-ff="options" value="${esc((f.options || []).join(", "))}" placeholder="${esc(t("field_options"))}" ${f.type === "select" ? "" : "disabled"}>
-        <label class="check-line"><input type="checkbox" data-ff="required" ${f.required ? "checked" : ""}>*</label>
-        <button type="button" class="square" data-fdel="${entity}:${i}">${I("trash")}</button>
-      </div>`;
-
-    modal.innerHTML =
-      head(esc(t("business_setup")), B("", "close", "x", "square", t("close"))) +
-      `<form class="setup-form" id="bizForm">
-        ${field(t("business_name"), "name", curName, "text", 'maxlength="80"')}
-        ${select(t("currency"), "currency", CURRENCIES, curCurrency)}
-        <div class="detail-block">${head(t("pipeline_stages"), '<button type="button" id="addStage">' + I("plus") + esc(t("add_stage")) + "</button>")}${stages.map(stageRow).join("")}</div>
-        <div class="detail-block">${head(t("account_fields"), '<button type="button" id="addAccField">' + I("plus") + esc(t("add_field")) + "</button>")}${fields.account.map((f, i) => fieldRow("account", f, i)).join("") || "<small>—</small>"}</div>
-        <div class="detail-block">${head(t("deal_fields"), '<button type="button" id="addDealField">' + I("plus") + esc(t("add_field")) + "</button>")}${fields.deal.map((f, i) => fieldRow("deal", f, i)).join("") || "<small>—</small>"}</div>
-        <button class="dark">${esc(t("save"))}</button>
-      </form>`;
-    if (!modal.open) modal.showModal();
-    refresh();
-
-    const syncDraft = () => {
-      const form = $("#bizForm");
-      curName = form.name.value;
-      curCurrency = form.currency.value;
-      form.querySelectorAll("[data-si]").forEach((row) => {
-        const s = stages[Number(row.dataset.si)];
-        s.name = row.querySelector('[data-sf="name"]').value;
-        s.kind = row.querySelector('[data-sf="kind"]').value;
-      });
-      form.querySelectorAll("[data-fi]").forEach((row) => {
-        const f = fields[row.dataset.ent][Number(row.dataset.fi)];
-        f.label = row.querySelector('[data-ff="label"]').value;
-        f.type = row.querySelector('[data-ff="type"]').value;
-        f.required = row.querySelector('[data-ff="required"]').checked;
-        if (f.type === "select")
-          f.options = row
-            .querySelector('[data-ff="options"]')
-            .value.split(",")
-            .map((x) => x.trim())
-            .filter(Boolean);
-        else delete f.options;
-      });
-    };
-
-    const slugId = (prefix, label) =>
-      (label
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_|_$/g, "")
-        .slice(0, 20) || prefix) +
-      "_" +
-      Math.random().toString(36).slice(2, 6);
-
-    $("#addStage").onclick = () => {
-      syncDraft();
-      if (stages.length >= 12) return;
-      stages.push({
-        id: slugId("stage", "new"),
-        name: t("stage"),
-        kind: "open",
-        color: "blue",
-      });
-      paint();
-    };
-    $("#addAccField").onclick = () => {
-      syncDraft();
-      if (fields.account.length >= 15) return;
-      fields.account.push({
-        key: slugId("f", "field"),
-        label: "",
-        type: "text",
-        required: false,
-      });
-      paint();
-    };
-    $("#addDealField").onclick = () => {
-      syncDraft();
-      if (fields.deal.length >= 15) return;
-      fields.deal.push({
-        key: slugId("f", "field"),
-        label: "",
-        type: "text",
-        required: false,
-      });
-      paint();
-    };
-    modal.querySelectorAll("[data-scol]").forEach((btn) => {
-      btn.onclick = () => {
-        syncDraft();
-        const [idx, cid] = btn.dataset.scol.split(":");
-        stages[Number(idx)].color = cid;
-        paint();
-      };
-    });
-    modal.querySelectorAll("[data-sdel]").forEach((btn) => {
-      btn.onclick = () => {
-        syncDraft();
-        stages.splice(Number(btn.dataset.sdel), 1);
-        paint();
-      };
-    });
-    modal.querySelectorAll("[data-fdel]").forEach((btn) => {
-      btn.onclick = () => {
-        syncDraft();
-        const [ent, idx] = btn.dataset.fdel.split(":");
-        fields[ent].splice(Number(idx), 1);
-        paint();
-      };
-    });
-    modal.querySelectorAll('[data-ff="type"]').forEach((sel) => {
-      sel.onchange = () => {
-        syncDraft();
-        paint();
-      };
-    });
-    $("#bizForm").onsubmit = (e) => {
-      e.preventDefault();
-      syncDraft();
-      modal.close();
-      guard(() =>
-        commit("workspace/settings", {
-          name: curName.trim(),
-          currency: curCurrency,
-          stages,
-          fields,
-        }),
       );
     };
   };
@@ -2486,20 +2505,44 @@ let clientTab = "all",
 
 function clientsPage() {
   const ru = I18N.get() === "ru";
+  const showH = useHealth();
+  const tableFields = fieldDefs("account").filter((f) => f.show_table && f.key !== "phone");
+  const filterFields = fieldDefs("account").filter((f) => f.type === "select" || f.type === "boolean");
   const listFor = (f) =>
-    f === "risk"
-      ? risk()
-      : f === "unrated"
-        ? db.accounts.filter((a) => a.health === null)
-        : db.accounts;
-  const items = listFor(clientTab).filter((a) =>
-    (a.name + " " + a.email + " " + Object.values(a.meta || {}).join(" "))
-      .toLowerCase()
-      .includes(clientQuery.toLowerCase()),
-  );
+    !showH
+      ? db.accounts
+      : f === "risk"
+        ? risk()
+        : f === "unrated"
+          ? db.accounts.filter((a) => a.health === null)
+          : db.accounts;
+  const items = listFor(clientTab).filter((a) => {
+    if (
+      clientAssignee === "mine" && a.assignee !== db.me.id ||
+      clientAssignee === "none" && a.assignee ||
+      clientAssignee !== "all" && clientAssignee !== "mine" && clientAssignee !== "none" && a.assignee !== clientAssignee
+    ) return false;
+    for (const [fk, fv] of Object.entries(clientFieldFilters)) {
+      if (!fv) continue;
+      const actual = a.meta?.[fk];
+      if (fv === "__yes" && actual !== true) return false;
+      if (fv === "__no" && actual === true) return false;
+      if (fv !== "__yes" && fv !== "__no" && actual !== fv) return false;
+    }
+    const hay = [
+      a.name,
+      a.phone,
+      a.email,
+      ...Object.values(a.meta || {}).map((v) => (Array.isArray(v) ? v.join(" ") : String(v))),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(clientQuery.toLowerCase());
+  });
   const rows = items.map((a) => {
     const idx = db.accounts.indexOf(a);
     const phone =
+      a.phone ||
       a.meta?.phone ||
       db.contacts.find((c) => c.account === a.id && c.phone)?.phone ||
       a.email ||
@@ -2526,27 +2569,56 @@ function clientsPage() {
       a.health === null
         ? pill(t("unrated"))
         : pill(a.health, a.health < 60 ? "red" : a.health >= 80 ? "green" : "orange");
+    const extraCols = tableFields.map((f) => {
+      const val = a.meta?.[f.key];
+      if (val === undefined || val === "") return "—";
+      if (f.type === "boolean") return val ? t("yes") : t("no");
+      return esc(Array.isArray(val) ? val.join(", ") : val);
+    });
+    if (isInstallmentMode()) {
+      return [
+        B(esc(a.name), "account:" + idx, "", "plain"),
+        esc(phone),
+        deals.length + "",
+        usd(owed),
+        late ? pill(usd(late), "red") : "—",
+        nextDue ? esc(nextDue) : "—",
+        ...extraCols,
+      ];
+    }
     return [
       B(esc(a.name), "account:" + idx, "", "plain"),
       esc(phone),
       deals.length + "",
-      isInstallmentMode() ? usd(owed) : usd(paid),
-      isInstallmentMode() ? (late ? pill(usd(late), "red") : "—") : hp,
-      isInstallmentMode() ? (nextDue ? esc(nextDue) : "—") : esc(a.source),
+      usd(paid),
+      ...(showH ? [hp] : []),
+      ...extraCols,
+      esc(memberName(a.assignee) || a.source),
     ];
   });
   const cols = isInstallmentMode()
-    ? [tu("clients"), t("phone"), tu("nav1"), t("inst_left"), t("inst_overdue"), ru ? "След. платёж" : "Next due"]
-    : [tu("clients"), t("phone") + " / Email", tu("nav1"), t("net_payments"), ru ? "Рейтинг" : "Rating", t("col_source")];
+    ? [tu("clients"), t("phone"), tu("nav1"), t("inst_left"), t("inst_overdue"), ru ? "След. платёж" : "Next due", ...tableFields.map((f) => esc(f.label))]
+    : [tu("clients"), t("phone") + " / Email", tu("nav1"), t("net_payments"), ...(showH ? [ru ? "Рейтинг" : "Rating"] : []), ...tableFields.map((f) => esc(f.label)), (db.members?.length || 0) > 1 ? "Ответств." : t("col_source")];
+  const extraFilters = [
+    (db.members?.length || 0) > 1
+      ? `<select class="mini-select" data-clif="assignee"><option value="all" ${clientAssignee === "all" ? "selected" : ""}>Все сотрудники</option><option value="mine" ${clientAssignee === "mine" ? "selected" : ""}>Мои</option><option value="none" ${clientAssignee === "none" ? "selected" : ""}>Без ответств.</option>${db.members.map((m) => `<option value="${esc(m.id)}" ${clientAssignee === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>`
+      : "",
+    ...filterFields.slice(0, 3).map((f) =>
+      f.type === "boolean"
+        ? `<select class="mini-select" data-clif="f:${esc(f.key)}"><option value="">${esc(f.label)}: все</option><option value="__yes" ${clientFieldFilters[f.key] === "__yes" ? "selected" : ""}>Да</option><option value="__no" ${clientFieldFilters[f.key] === "__no" ? "selected" : ""}>Нет</option></select>`
+        : `<select class="mini-select" data-clif="f:${esc(f.key)}"><option value="">${esc(f.label)}: все</option>${f.options.map((o) => `<option value="${esc(o)}" ${clientFieldFilters[f.key] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`,
+    ),
+  ].filter(Boolean).join("");
   return card(
     "",
     `<div class="k-toolbar">
       <div class="cli-search">${I("search", 15)}<input class="clifind" value="${esc(clientQuery)}" placeholder="${esc(ru ? "Имя, телефон, email…" : "Name, phone, email…")}"></div>
-      <div class="seg cli-tabs">
+      ${extraFilters ? `<div class="tools">${extraFilters}</div>` : ""}
+      ${showH ? `<div class="seg cli-tabs">
         ${B(t("all") + " · " + db.accounts.length, "clitab:all", "", clientTab === "all" ? "dark" : "")}
         ${B(t("at_risk") + " · " + risk().length, "clitab:risk", "", clientTab === "risk" ? "dark" : "")}
         ${B(t("unrated") + " · " + db.accounts.filter((a) => a.health === null).length, "clitab:unrated", "", clientTab === "unrated" ? "dark" : "")}
-      </div>
+      </div>` : ""}
     </div>
     <div id="clitable">${grid(cols, rows, t("no_records"))}</div>`,
   );
@@ -2609,51 +2681,65 @@ function debtorsPage() {
 
 function openAccountForm(x) {
   const ru = I18N.get() === "ru";
-  const phoneField = fieldDefs("account").find((f) => f.key === "phone");
+  const showH = useHealth();
   const restDefs = fieldDefs("account").filter((f) => f.key !== "phone");
-  const restInputs = restDefs.length
-    ? restDefs
-        .map((f) => {
-          const val = x?.meta?.[f.key] ?? "";
-          const name = "meta__" + f.key;
-          const req = f.required ? "required" : "";
-          if (f.type === "select")
-            return `<label>${esc(f.label)}<select name="${name}" ${req}><option value="">—</option>${f.options.map((o) => `<option value="${esc(o)}" ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
-          if (f.type === "boolean")
-            return `<label class="check-line"><input type="checkbox" name="${name}" ${val === true ? "checked" : ""}>${esc(f.label)}</label>`;
-          return `<label>${esc(f.label)}<input name="${name}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}" value="${esc(val)}" ${req}></label>`;
-        })
-        .join("")
-    : "";
+  const restInputs = restDefs.length ? renderCustomInputs("account", x?.meta).replace(/<div class="detail-block">.*?<\/div>/, "") : "";
+  const extraInputs = restDefs
+    .map((f) => {
+      const val = x?.meta?.[f.key] ?? (f.type === "multiselect" ? [] : "");
+      const name = "meta__" + f.key;
+      const req = f.required ? "required" : "";
+      if (f.type === "select")
+        return `<label>${esc(f.label)}<select name="${name}" ${req}><option value="">—</option>${f.options.map((o) => `<option value="${esc(o)}" ${o === val ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      if (f.type === "multiselect") {
+        const picked = new Set(Array.isArray(val) ? val : []);
+        return `<div class="ms-field"><small>${esc(f.label)}</small><div class="ms-chips">${f.options.map((o) => `<label class="ms-chip"><input type="checkbox" name="${name}" value="${esc(o)}" ${picked.has(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}</div></div>`;
+      }
+      if (f.type === "textarea")
+        return `<label>${esc(f.label)}<textarea name="${name}" rows="3" maxlength="2000" ${req}>${esc(val)}</textarea></label>`;
+      if (f.type === "boolean")
+        return `<label class="check-line"><input type="checkbox" name="${name}" ${val === true ? "checked" : ""}>${esc(f.label)}</label>`;
+      return `<label>${esc(f.label)}<input name="${name}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "phone" ? "tel" : "text"}" value="${esc(val)}" ${req}></label>`;
+    })
+    .join("");
+  const phoneVal = x?.phone || x?.meta?.phone || "";
   popup(
     x ? t("edit_account") : tu("newClient"),
     `<small class="k-sub">${ru ? "Достаточно имени — остальные данные можно заполнить позже." : "Name is enough — you can add details anytime."}</small>
      <div class="inst-grid">
        ${field(t("company"), "name", x?.name, "text", 'maxlength="140"')}
-       ${phoneField ? `<label>${esc(phoneField.label)}<input name="meta__phone" type="text" placeholder="+7 (999) 123-45-67" value="${esc(x?.meta?.phone || "")}"></label>` : `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>`}
+       <label>${esc(t("phone"))}<input name="phone" type="tel" placeholder="+7 (999) 123-45-67" value="${esc(phoneVal)}"></label>
      </div>
+     ${(db.members?.length || 0) > 1 ? select("Ответственный", "assignee", memberOpts(), x?.assignee || "") : ""}
      <details class="k-more" ${x ? "open" : ""}>
-       <summary>${ru ? "Рейтинг, email, заметки и доп. поля" : "Rating, email, notes & extra fields"}</summary>
+       <summary>${ru ? "Email, заметки и доп. поля" : "Email, notes & extra fields"}</summary>
        <div class="k-more-body">
          <div class="inst-grid">
-           ${phoneField ? `<label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>` : ""}
-           <label>${esc(t("health_label"))}<input name="health" type="number" min="0" max="100" value="${esc(x?.health ?? "")}"></label>
+           <label>${esc(t("contact_email"))}<input type="email" name="email" value="${esc(x?.email || "")}" maxlength="160"></label>
+           ${showH ? `<label>${esc(t("health_label"))}<input name="health" type="number" min="0" max="100" value="${esc(x?.health ?? "")}"></label>` : ""}
          </div>
-         ${restInputs}
+         ${extraInputs}
          <label>${esc(t("notes"))}<textarea name="notes" rows="3" maxlength="2000">${esc(x?.notes || "")}</textarea></label>
        </div>
      </details>
      ${x ? `<div class="tools">${admin(esc(t("delete")), "delaccount:" + db.accounts.indexOf(x), "trash")}${B(esc(t("record_payment")), "payment:" + db.accounts.indexOf(x), "credit-card")}</div>` : ""}`,
-    (d, form) =>
-      commit("account", {
+    (d, form) => {
+      const meta = collectMeta("account", form);
+      if (fieldDefs("account").some((f) => f.key === "phone") && d.phone) {
+        meta.phone = d.phone.trim();
+      }
+      return commit("account", {
         name: d.name,
+        phone: d.phone || "",
         email: d.email || "",
         notes: d.notes || "",
-        health: d.health === "" || d.health === undefined ? null : Number(d.health),
-        meta: collectMeta("account", form),
+        health: !showH || d.health === "" || d.health === undefined ? (x?.health ?? null) : Number(d.health),
+        assignee: d.assignee !== undefined ? d.assignee || null : x?.assignee || null,
+        meta,
         id: x?.id,
         version: x?.version,
-      }),
+      });
+    },
     x ? t("save") : tu("newClient"),
   );
 }
@@ -3140,6 +3226,34 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = nu
       </div>`
     : "";
 
+  const initialStage = defaultStage || dItem?.stage || stagesList()[0]?.id;
+  const initKind = stageById(initialStage)?.kind;
+  const dealItems = Array.isArray(dItem?.meta?._items)
+    ? dItem.meta._items.map((it) => ({ ...it }))
+    : [];
+  const dealPayments = dItem
+    ? db.payments.filter((p) => p.deal === dItem.id)
+    : [];
+  const paidSum = dealPayments.reduce((s, p) => s + p.cents, 0);
+
+  const itemsBlock = !showCalc
+    ? `<details class="k-more" ${dealItems.length ? "open" : ""}>
+        <summary>Позиции / услуги (<span id="dealItemsCount">${dealItems.length}</span>)</summary>
+        <div class="k-more-body">
+          <div id="dealItemsList"></div>
+          <button type="button" id="addDealItem" class="mini-act">${I("plus")}Добавить позицию</button>
+        </div>
+      </details>`
+    : "";
+  const paidBlock =
+    dItem && !showCalc
+      ? `<div class="detail-block">
+          ${head("Оплаты по сделке", control("Добавить оплату", "paymentdeal:" + db.deals.indexOf(dItem), "plus"))}
+          <div class="row"><small>Оплачено: <b>${usd(paidSum)}</b></small><small>Остаток: <b>${usd(Math.max(0, dItem.cents - paidSum))}</b></small></div>
+          ${dealPayments.map((p) => `<div class="row"><small>${esc(p.day)}${p.memo ? " · " + esc(p.memo) : ""}</small><b>${usd(p.cents, p.currency || db.workspace.currency)}</b></div>`).join("")}
+        </div>`
+      : "";
+
   popup(
     dItem ? t("edit_deal") : tu("newDeal"),
     field(t("opportunity"), "name", dItem?.name, "text", `placeholder="${esc(tu("dealPh"))}"`) +
@@ -3149,6 +3263,7 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = nu
         db.accounts.map((acc) => [acc.id, acc.name]),
         dItem ? dItem.account : defaultAccount,
       ) +
+      ((db.members?.length || 0) > 1 ? select("Ответственный", "assignee", memberOpts(), dItem?.assignee || "") : "") +
       (showCalc
         ? ""
         : field(
@@ -3162,15 +3277,33 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = nu
         t("stage"),
         "stage",
         stagesList().map((st) => [st.id, st.name]),
-        defaultStage || dItem?.stage || stagesList()[0]?.id,
+        initialStage,
       ) +
+      `<label id="lostReasonWrap" style="display:${initKind === "lost" ? "grid" : "none"}">Причина отказа<input name="lost_reason" maxlength="240" value="${esc(dItem?.lost_reason || "")}" placeholder="Дорого, выбрали других, нет ответа…"></label>` +
       field(t("close_date"), "close_day", dItem?.close_day || today(), "date") +
+      itemsBlock +
       calcHtml +
       renderCustomInputs("deal", dItem?.meta) +
+      paidBlock +
       (dItem ? admin(esc(t("delete")), "deldeal:" + db.deals.indexOf(dItem), "trash") : ""),
     (d, form) => {
       const meta = collectMeta("deal", form);
       let cents = Math.round(Number(d.value || 0) * 100);
+      if (!showCalc && dealItems.length) {
+        const cleanItems = dealItems
+          .map((it) => ({
+            name: String(it.name || "").trim(),
+            qty: Number(it.qty || 1),
+            price_cents: Math.round(Number(it.price || 0) * 100),
+          }))
+          .filter((it) => it.name);
+        if (cleanItems.length) {
+          meta._items = cleanItems;
+          if (!cents) {
+            cents = cleanItems.reduce((s, it) => s + Math.round(it.qty * it.price_cents), 0);
+          }
+        }
+      }
       if (showCalc && form.elements._use_plan?.checked) {
         const costC = Math.round(Number(form.elements._cost.value || 0) * 100);
         const markupC = Math.round(Number(form.elements._markup.value || 0) * 100);
@@ -3204,12 +3337,65 @@ function openDealForm(dItem, defaultStage = "", defaultAccount = "", preset = nu
         stage: d.stage,
         close_day: d.close_day,
         cents,
+        assignee: d.assignee !== undefined ? d.assignee || null : dItem?.assignee || null,
+        lost_reason: d.lost_reason || "",
         meta,
         id: dItem?.id,
         version: dItem?.version,
       });
     },
   );
+  const dForm = modal.querySelector("form");
+  const stSel = dForm?.elements?.stage;
+  if (stSel) {
+    stSel.addEventListener("change", () => {
+      const wrap = $("#lostReasonWrap");
+      if (wrap) wrap.style.display = stageById(stSel.value)?.kind === "lost" ? "grid" : "none";
+    });
+  }
+  if (!showCalc && $("#dealItemsList")) {
+    const paintItems = () => {
+      const listEl = $("#dealItemsList");
+      const cntEl = $("#dealItemsCount");
+      if (cntEl) cntEl.textContent = String(dealItems.length);
+      listEl.innerHTML = dealItems
+        .map(
+          (it, idx) => `<div class="item-row" data-di="${idx}">
+            <input data-df="name" value="${esc(it.name || "")}" placeholder="Товар / услуга">
+            <input data-df="qty" type="number" min="0.01" step="any" value="${esc(it.qty ?? 1)}" placeholder="Кол-во">
+            <input data-df="price" type="number" min="0" step="0.01" value="${esc(it.price ?? (it.price_cents ? it.price_cents / 100 : ""))}" placeholder="Цена">
+            <button type="button" class="square mini-act" data-ddel="${idx}">${I("trash")}</button>
+          </div>`,
+        )
+        .join("");
+      refresh();
+      const recalc = () => {
+        const sum = dealItems.reduce((s, it) => s + Number(it.qty || 1) * Number(it.price || 0), 0);
+        if (dealItems.length && dForm.elements.value) dForm.elements.value.value = sum.toFixed(2);
+      };
+      listEl.querySelectorAll("[data-di]").forEach((row) => {
+        const idx = Number(row.dataset.di);
+        row.querySelectorAll("[data-df]").forEach((inp) => {
+          inp.oninput = () => {
+            dealItems[idx][inp.dataset.df] = inp.value;
+            recalc();
+          };
+        });
+      });
+      listEl.querySelectorAll("[data-ddel]").forEach((btn) => {
+        btn.onclick = () => {
+          dealItems.splice(Number(btn.dataset.ddel), 1);
+          paintItems();
+          recalc();
+        };
+      });
+    };
+    $("#addDealItem").onclick = () => {
+      dealItems.push({ name: "", qty: 1, price: "" });
+      paintItems();
+    };
+    paintItems();
+  }
   if (showCalc) {
     const form = modal.querySelector("form");
     const updateLive = () => {
@@ -3404,9 +3590,36 @@ async function action(key) {
       return;
     }
     case "openbuilder":
-      return openBuilder(false);
     case "bizsetup":
-      return openBusinessSetup();
+      return openBuilder(false);
+    case "intake": {
+      if (s === "toggle") {
+        const res = await request("workspace/intake", {
+          enabled: !db.workspace.cfg?.intake_enabled,
+        });
+        if (!res) return;
+        await load();
+        return toast(res.enabled ? "Форма заявок включена" : "Форма заявок выключена");
+      }
+      if (s === "regen") {
+        const res = await request("workspace/intake", {
+          enabled: true,
+          regenerate: true,
+        });
+        if (!res) return;
+        await load();
+        return toast("Ссылка и ключ обновлены");
+      }
+      if (s === "copyform" || s === "copyhook") {
+        const url =
+          location.origin +
+          (s === "copyform" ? "/lead/" : "/api/intake/") +
+          db.workspace.intake_token;
+        await navigator.clipboard?.writeText(url).catch(() => {});
+        return toast("Скопировано");
+      }
+      return;
+    }
     case "applytpl": {
       const ru = I18N.get() === "ru";
       const preview = {
@@ -3735,30 +3948,56 @@ async function action(key) {
       return openDealForm(dItem, a === "dealstage" ? s : "", x?.id || "");
     }
     case "payment":
+    case "paymentdeal": {
+      const preDeal = a === "paymentdeal" ? db.deals[i] : null;
+      const preAccId = preDeal ? preDeal.account : x?.id;
       if (!db.accounts.length)
         return popup(
           t("new_account"),
           control(esc(t("new_account")), "account", "plus", "dark"),
         );
-      return popup(
+      const dealOptsFor = (accId) => [
+        ["", "Без привязки к сделке"],
+        ...db.deals
+          .filter((d) => !accId || d.account === accId)
+          .map((d) => [d.id, d.name + " · " + usd(d.cents)]),
+      ];
+      popup(
         t("record_payment"),
         select(
           t("accounts"),
           "account",
           db.accounts.map((acc) => [acc.id, acc.name]),
-          x?.id,
+          preAccId,
         ) +
+          select(
+            "Сделка (необязательно)",
+            "deal",
+            dealOptsFor(preAccId || db.accounts[0]?.id),
+            preDeal?.id || "",
+          ) +
           field(db.workspace.currency, "value", "", "number", 'min="0.01" step=".01"') +
           field(t("received_date"), "day", today(), "date", 'max="' + today() + '"') +
           field(t("reference"), "memo"),
         (d) =>
           commit("payment", {
             account: d.account,
+            deal: d.deal || null,
             day: d.day,
             memo: d.memo,
             cents: Math.round(d.value * 100),
           }),
       );
+      const pf = modal.querySelector("form");
+      pf?.elements?.account?.addEventListener("change", () => {
+        const dl = pf.elements.deal;
+        if (!dl) return;
+        dl.innerHTML = dealOptsFor(pf.elements.account.value)
+          .map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`)
+          .join("");
+      });
+      return;
+    }
     case "delaccount":
       return confirmAction(
         t("delete"),
@@ -3819,9 +4058,10 @@ async function action(key) {
             ],
             tk?.priority,
           ) +
-          (tk ? admin(esc(t("delete")), "deltask:" + i, "trash") : ""),
+          ((db.members?.length || 0) > 1 ? select("Ответственный", "assignee", memberOpts(), tk?.assignee || "") : "") +
+          (tk ? control(esc(t("delete")), "deltask:" + i, "trash") : ""),
         (d) =>
-          commit("task", { ...d, id: tk?.id }, () => {
+          commit("task", { ...d, assignee: d.assignee !== undefined ? d.assignee || null : tk?.assignee || null, id: tk?.id }, () => {
             if (!tk) {
               taskFilter = "Open";
               query = "";
@@ -3863,7 +4103,7 @@ async function action(key) {
                 '"></label>',
             )
             .join("") +
-          (c ? admin(esc(t("remove")), "delcontact:" + i, "trash") : ""),
+          (c ? control(esc(t("remove")), "delcontact:" + i, "trash") : ""),
         (d) =>
           commit("contact", { ...d, id: c?.id, account: account.id }, () =>
             accountView(account),
@@ -3955,24 +4195,34 @@ async function action(key) {
             t("rule_when"),
             "event",
             [
+              ["StageEnter", "Сделка перешла на этап"],
+              ["DealStale", "Сделка без движения (дней)"],
+              ["PaymentReceived", "Получена оплата"],
               ["PaymentSoon", t("rule_when_soon")],
               ["PaymentOverdue", t("rule_when_overdue")],
               ["Created", t("rule_when_created")],
               ["Decline", t("rule_when_decline")],
             ],
-            r?.event || "PaymentSoon",
+            r?.event || "StageEnter",
           ) +
-          field(t("rule_thresh_soon"), "threshold", r?.threshold ?? 3, "number", 'min="1" max="101"') +
+          `<div id="ruleTargetWrap">${select(
+            "Целевой этап (необязательно)",
+            "target",
+            [["", "Любой этап"], ...stagesList().map((st) => [st.id, st.name])],
+            r?.target || "",
+          )}</div>` +
+          field(t("rule_thresh_soon"), "threshold", r?.threshold ?? 3, "number", 'min="1" max="365"') +
           select(
             t("rule_then"),
             "action",
             [
-              ["Reminder", t("act_Reminder")],
               ["Task", t("act_Task")],
+              ["MoveStage", "Перевести сделку на этап"],
+              ["Reminder", t("act_Reminder")],
               ["Report", t("act_Report")],
               ["Slack", t("act_Slack")],
             ],
-            r?.action || "Reminder",
+            r?.action || "Task",
           ) +
           select(
             t("rule_review"),
@@ -3987,7 +4237,7 @@ async function action(key) {
         (d) =>
           commit(
             "rule",
-            { ...d, id: r?.id, threshold: +d.threshold, review: +d.review },
+            { ...d, id: r?.id, target: d.target || "", threshold: +d.threshold, review: +d.review },
             () => {
               rule = r ? i : 0;
               render();
@@ -3997,15 +4247,28 @@ async function action(key) {
       const rf = modal.querySelector("form");
       const syncLbl = () => {
         const ev = rf.elements.event.value;
-        const lbl = rf.elements.threshold.closest("label").firstChild;
-        lbl.textContent =
-          ev === "PaymentSoon"
-            ? t("rule_thresh_soon")
-            : ev === "PaymentOverdue"
-              ? t("rule_thresh_overdue")
-              : t("rule_threshold_label");
+        const act = rf.elements.action.value;
+        const threshLabel = rf.elements.threshold.closest("label");
+        const targetWrap = $("#ruleTargetWrap");
+        const needThresh = ["PaymentSoon", "PaymentOverdue", "DealStale", "Created", "Decline"].includes(ev);
+        if (threshLabel) {
+          threshLabel.style.display = needThresh ? "grid" : "none";
+          threshLabel.firstChild.textContent =
+            ev === "PaymentSoon"
+              ? t("rule_thresh_soon")
+              : ev === "PaymentOverdue"
+                ? t("rule_thresh_overdue")
+                : ev === "DealStale"
+                  ? "Дней без движения"
+                  : t("rule_threshold_label");
+        }
+        if (targetWrap) {
+          targetWrap.style.display =
+            ["StageEnter", "DealStale"].includes(ev) || act === "MoveStage" ? "block" : "none";
+        }
       };
       rf.elements.event.addEventListener("change", syncLbl);
+      rf.elements.action.addEventListener("change", syncLbl);
       syncLbl();
       return;
     }
@@ -4066,8 +4329,19 @@ async function action(key) {
     case "import":
       return popup(
         t("import"),
-        '<p>Name,Email,Health,Notes · max 200 rows</p><input required name="file" type="file" accept=".csv">',
-        async (d) => commit("import", { rows: parseCSV(await d.file.text()) }),
+        `<p>Поддерживаются <b>,</b> и <b>;</b>, заголовки на русском/английском (<code>Имя / Name</code>, <code>Телефон / Phone</code>, <code>Email</code>, <code>Рейтинг / Health</code>, <code>Заметки / Notes</code>) и ваши доп. поля. До 200 строк.</p>
+         <input required name="file" type="file" accept=".csv">
+         <label class="check-line"><input type="checkbox" name="dedupe" checked>Пропускать дубликаты по телефону и email</label>`,
+        async (d, form) => {
+          const parsed = parseCSVSmart(await d.file.text());
+          const res = await request("import", {
+            rows: parsed,
+            dedupe: !!form.elements.dedupe?.checked,
+          });
+          if (!res) return;
+          await load();
+          toast(`Импортировано: ${res.added}${res.skipped ? `, пропущено дублей: ${res.skipped}` : ""}`);
+        },
         t("import"),
       );
     case "payments":
@@ -4113,31 +4387,64 @@ async function action(key) {
   render();
 }
 
-function parseCSV(raw) {
+function parseCSVSmart(raw) {
+  raw = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim();
+  if (!raw) throw Error("Файл пустой");
+  const firstLine = raw.split("\n")[0];
+  const sep = (firstLine.match(/;/g) || []).length > (firstLine.match(/,/g) || []).length ? ";" : ",";
   const rows = [];
-  let row = [],
-    v = "",
-    quote = false;
-  raw = raw.replace(/\r\n/g, "\n").trim() + "\n";
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw[i];
+  let row = [], v = "", quote = false;
+  const s = raw + "\n";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
     if (c === '"') {
-      if (quote && raw[i + 1] === '"') {
-        v += c;
-        i++;
-      } else quote = !quote;
-    } else if (!quote && (c === "," || c === "\n")) {
-      row.push(v);
+      if (quote && s[i + 1] === '"') { v += c; i++; }
+      else quote = !quote;
+    } else if (!quote && (c === sep || c === "\n")) {
+      row.push(v.trim());
       v = "";
       if (c === "\n") {
-        rows.push(row);
+        if (row.some((cell) => cell !== "")) rows.push(row);
         row = [];
       }
     } else v += c;
   }
-  if (quote || rows.shift()?.join(",").toLowerCase() !== "name,email,health,notes")
-    throw Error("Use the accounts CSV header.");
-  return rows;
+  if (quote || rows.length < 2) throw Error("Неверный формат CSV (нужен заголовок и строки).");
+  const headers = rows.shift().map((h) => h.toLowerCase().trim());
+  const accDefs = fieldDefs("account");
+  const mapCol = (h) => {
+    if (["name", "имя", "клиент", "компания", "client", "company"].includes(h)) return "name";
+    if (["phone", "телефон", "тел", "whatsapp", "tel"].includes(h)) return "phone";
+    if (["email", "почта", "e-mail"].includes(h)) return "email";
+    if (["health", "рейтинг", "оценка", "score"].includes(h)) return "health";
+    if (["notes", "note", "заметки", "комментарий"].includes(h)) return "notes";
+    const cf = accDefs.find((f) => f.key.toLowerCase() === h || f.label.toLowerCase() === h);
+    return cf ? "meta:" + cf.key : null;
+  };
+  const cols = headers.map(mapCol);
+  if (!cols.includes("name")) throw Error("Добавьте колонку Name или Имя");
+  return rows.slice(0, 200).map((r) => {
+    const obj = { name: "", phone: "", email: "", health: null, notes: "", meta: {} };
+    cols.forEach((target, idx) => {
+      const val = r[idx] ?? "";
+      if (!target || val === "") return;
+      if (target.startsWith("meta:")) {
+        const key = target.slice(5);
+        const def = accDefs.find((f) => f.key === key);
+        if (def?.type === "number") obj.meta[key] = Number(val);
+        else if (def?.type === "boolean") obj.meta[key] = /^(1|true|yes|да)$/i.test(val);
+        else if (def?.type === "multiselect") obj.meta[key] = val.split("|").map((x) => x.trim()).filter(Boolean);
+        else obj.meta[key] = val;
+      } else if (target === "health") {
+        obj.health = /^\d{1,3}$/.test(val) ? Number(val) : null;
+      } else obj[target] = val;
+    });
+    return obj;
+  });
+}
+
+function parseCSV(raw) {
+  return parseCSVSmart(raw);
 }
 
 document.onclick = (e) => {
@@ -4237,6 +4544,17 @@ document.oninput = (e) => {
     refresh();
   }
 };
+document.onchange = (e) => {
+  if (e.target.id === "dealOwnerFilter") {
+    dealFilter = e.target.value;
+    render();
+  } else if (e.target.dataset?.clif) {
+    const k = e.target.dataset.clif;
+    if (k === "assignee") clientAssignee = e.target.value;
+    else if (k.startsWith("f:")) clientFieldFilters[k.slice(2)] = e.target.value;
+    render();
+  }
+};
 document.onkeydown = (e) => {
   if (!db) return;
   if ((e.metaKey || e.ctrlKey) && ["k", "j"].includes(e.key)) {
@@ -4289,11 +4607,14 @@ function accountView(record) {
     a.name,
     '<div class="record">' +
       head(
-        esc(a.email || a.source),
-        pill(
-          "Health " + (a.health ?? "—"),
-          a.health === null ? "" : a.health < 60 ? "red" : "green",
-        ) + control(esc(t("edit")), "editaccount:" + i, "pencil"),
+        esc([a.phone, a.email].filter(Boolean).join(" · ") || a.source),
+        (useHealth()
+          ? pill(
+              "Health " + (a.health ?? "—"),
+              a.health === null ? "" : a.health < 60 ? "red" : "green",
+            )
+          : memberName(a.assignee) ? pill(memberName(a.assignee), "blue") : "") +
+          control(esc(t("edit")), "editaccount:" + i, "pencil"),
       ) +
       "<p>" +
       esc(a.notes) +
@@ -4358,7 +4679,7 @@ function accountView(record) {
               '<div class="event">' +
               head(
                 pill(t("act_" + ev.kind) || ev.kind, "purple"),
-                admin("", "delactivity:" + db.activity.indexOf(ev), "trash", "square mini-act", t("delete")),
+                control("", "delactivity:" + db.activity.indexOf(ev), "trash", "square mini-act", t("delete")),
               ) +
               "<p>" +
               esc(ev.body) +
@@ -4422,6 +4743,8 @@ app.ondrop = (e) => {
         cents: dItem.cents,
         stage,
         close_day: dItem.close_day,
+        assignee: dItem.assignee || null,
+        lost_reason: dItem.lost_reason || "",
         meta: dItem.meta,
         version: dItem.version,
       }),

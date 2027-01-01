@@ -17,8 +17,10 @@ CREATE TABLE IF NOT EXISTS workspaces(
   fields_json TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'trial',
   sub_status TEXT NOT NULL DEFAULT 'trialing',
+  intake_token TEXT,
   created INTEGER NOT NULL DEFAULT(unixepoch())
 );
+CREATE UNIQUE INDEX IF NOT EXISTS workspaces_by_intake ON workspaces(intake_token) WHERE intake_token IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS memberships(
   id TEXT PRIMARY KEY,
@@ -54,10 +56,12 @@ CREATE TABLE IF NOT EXISTS accounts(
   workspace_id TEXT NOT NULL,
   name TEXT NOT NULL,
   email TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
   health INTEGER CHECK(health BETWEEN 0 AND 100),
   notes TEXT NOT NULL,
   meta TEXT NOT NULL DEFAULT '{}',
   source TEXT NOT NULL,
+  assignee TEXT,
   updated INTEGER NOT NULL DEFAULT(unixepoch()),
   version INTEGER NOT NULL DEFAULT 1
 );
@@ -67,6 +71,7 @@ CREATE TABLE IF NOT EXISTS payments(
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
   account TEXT,
+  deal TEXT,
   cents INTEGER NOT NULL,
   currency TEXT NOT NULL DEFAULT 'USD',
   day TEXT NOT NULL,
@@ -80,6 +85,7 @@ CREATE TABLE IF NOT EXISTS rules(
   workspace_id TEXT NOT NULL,
   name TEXT NOT NULL,
   event TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
   threshold INTEGER NOT NULL,
   action TEXT NOT NULL,
   review INTEGER NOT NULL,
@@ -104,6 +110,7 @@ CREATE TABLE IF NOT EXISTS tasks(
   workspace_id TEXT NOT NULL,
   name TEXT NOT NULL,
   status TEXT DEFAULT 'Open',
+  assignee TEXT,
   created INTEGER NOT NULL DEFAULT(unixepoch())
 );
 CREATE INDEX IF NOT EXISTS tasks_by_ws ON tasks(workspace_id, status, created);
@@ -147,6 +154,11 @@ CREATE TABLE IF NOT EXISTS deals(
   stage TEXT NOT NULL,
   close_day TEXT NOT NULL,
   meta TEXT NOT NULL DEFAULT '{}',
+  assignee TEXT,
+  lost_reason TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL DEFAULT(unixepoch()),
+  updated INTEGER NOT NULL DEFAULT(unixepoch()),
+  closed_at INTEGER,
   version INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS deals_by_ws ON deals(workspace_id, close_day);

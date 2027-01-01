@@ -1,7 +1,26 @@
 export const CURRENCIES = ["USD", "EUR", "GBP", "RUB", "KZT", "AED"];
 export const STAGE_KINDS = ["open", "won", "lost"];
 export const STAGE_COLORS = ["purple", "blue", "orange", "green", "red"];
-export const FIELD_TYPES = ["text", "number", "date", "select", "boolean"];
+export const FIELD_TYPES = [
+  "text",
+  "textarea",
+  "phone",
+  "number",
+  "date",
+  "select",
+  "multiselect",
+  "boolean",
+];
+export const RULE_EVENTS = [
+  "Created",
+  "Decline",
+  "PaymentSoon",
+  "PaymentOverdue",
+  "StageEnter",
+  "DealStale",
+  "PaymentReceived",
+];
+export const RULE_ACTIONS = ["Task", "Slack", "Report", "Reminder", "MoveStage"];
 
 const pick = (locale, en, ru) => (locale === "ru" ? ru : en);
 

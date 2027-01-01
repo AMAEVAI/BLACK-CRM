@@ -8,6 +8,25 @@ import worker, { schedule } from "./worker.mjs";
 export function database(path = ":memory:") {
   const db = new DatabaseSync(path);
   db.exec(readFileSync(new URL("schema.sql", import.meta.url), "utf8"));
+  // Safe additive migration for pre-existing local SQLite files
+  const ensureCol = (table, col, def) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    }
+  };
+  ensureCol("workspaces", "intake_token", "TEXT");
+  ensureCol("accounts", "phone", "TEXT NOT NULL DEFAULT ''");
+  ensureCol("accounts", "assignee", "TEXT");
+  ensureCol("payments", "deal", "TEXT");
+  ensureCol("rules", "target", "TEXT NOT NULL DEFAULT ''");
+  ensureCol("tasks", "assignee", "TEXT");
+  ensureCol("deals", "assignee", "TEXT");
+  ensureCol("deals", "lost_reason", "TEXT NOT NULL DEFAULT ''");
+  ensureCol("deals", "created", "INTEGER NOT NULL DEFAULT 0");
+  ensureCol("deals", "updated", "INTEGER NOT NULL DEFAULT 0");
+  ensureCol("deals", "closed_at", "INTEGER");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS workspaces_by_intake ON workspaces(intake_token) WHERE intake_token IS NOT NULL");
   return {
     prepare(text) {
       const q = db.prepare(text);
@@ -60,7 +79,7 @@ export function server(env, port) {
         res.writeHead(400).end();
         return;
       }
-      if (url.pathname.startsWith("/api/")) {
+      if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/lead/")) {
         let parts = [],
           size = 0;
         for await (const buf of req) {

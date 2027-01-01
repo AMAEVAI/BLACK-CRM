@@ -1081,3 +1081,184 @@ test("SMS.ru OTP validates per-number status, sends optional params & verifies c
   const vJson = await rVer.json();
   assert.equal(vJson.isNew, true);
 });
+
+test("Adaptive CRM: custom types, own_only RBAC, editor deletes, global secret gating", async (t) => {
+  const { browser, signup } = await setup(t, {
+    STRIPE_KEY: "rk_live_secret_global",
+    SLACK_WEBHOOK: "https://hooks.slack.test/global",
+  });
+  const { api: owner } = await signup({
+    email: "adapt@biz.test",
+    workspaceName: "Auto Studio",
+    template: "blank",
+    currency: "RUB",
+    locale: "ru",
+  });
+
+  // Global account-level secrets are hidden in multi-tenant SaaS by default
+  let st = await owner("state");
+  assert.equal(st.features.Stripe, false);
+  assert.equal(st.features.Slack, false);
+
+  // Configure custom labels, use_health=false, own_only=true, new field types
+  await owner("workspace/settings", {
+    name: "Auto Studio",
+    currency: "RUB",
+    stages: st.workspace.stages,
+    fields: {
+      account: [
+        { key: "tags", label: "Теги", type: "multiselect", options: ["VIP", "Сервис", "Опт"], show_table: true },
+        { key: "bio", label: "Описание", type: "textarea" },
+        { key: "wa", label: "WhatsApp", type: "phone", show_table: true },
+      ],
+      deal: [
+        { key: "plate", label: "Госномер", type: "text", show_card: true },
+      ],
+    },
+    cfg: {
+      modules: ["briefing", "clients", "deals", "payments", "automations"],
+      builder_done: true,
+      use_health: false,
+      own_only: true,
+      labels: { clients: "Автовладельцы", deals: "Заказ-наряды" },
+    },
+  });
+
+  // Invite two editors
+  const i1 = await owner("invite", { email: "m1@biz.test", role: "Editor" });
+  const i2 = await owner("invite", { email: "m2@biz.test", role: "Editor" });
+  const m1 = browser();
+  const m2 = browser();
+  await m1("invite/accept", { token: i1.token, name: "M1", password: "password1234" });
+  await m2("invite/accept", { token: i2.token, name: "M2", password: "password1234" });
+
+  // M1 creates client with phone, multiselect, textarea
+  await m1("account", {
+    name: "Sergey",
+    phone: "+79001110000",
+    meta: { tags: ["VIP", "VIP", "Сервис"], bio: "Long note", wa: "+79001110000" },
+  });
+  // M2 creates their own client
+  await m2("account", { name: "Dmitry", phone: "+79002220000" });
+
+  const s1 = await m1("state");
+  const s2 = await m2("state");
+  assert.equal(s1.accounts.length, 1);
+  assert.equal(s1.accounts[0].name, "Sergey");
+  assert.deepEqual(s1.accounts[0].meta.tags, ["VIP", "Сервис"]);
+  assert.equal(s2.accounts.length, 1);
+  assert.equal(s2.accounts[0].name, "Dmitry");
+  assert.equal((await owner("state")).accounts.length, 2);
+
+  // M1 cannot edit M2's client
+  await m1("account", { ...s2.accounts[0], name: "Hijack" }, 403);
+
+  // Editor can delete own task/contact/activity, NOT accounts
+  await m1("contact", { account: s1.accounts[0].id, name: "Wife", phone: "+79001110001" });
+  await m1("activity", { account: s1.accounts[0].id, kind: "Call", body: "Booked" });
+  await m1("task", { name: "Call Sergey", account: s1.accounts[0].id });
+  const s1b = await m1("state");
+  await m1("delete", { kind: "contact", id: s1b.contacts[0].id });
+  await m1("delete", { kind: "activity", id: s1b.activity[0].id });
+  await m1("delete", { kind: "task", id: s1b.tasks[0].id });
+  await m1("delete", { kind: "account", id: s1.accounts[0].id }, 403);
+  const s1c = await m1("state");
+  assert.equal(s1c.contacts.length, 0);
+  assert.equal(s1c.activity.length, 0);
+  assert.equal(s1c.tasks.length, 0);
+});
+
+test("Stage automations, deal line items, payment->MoveStage, lead intake & smart CSV dedupe", async (t) => {
+  const { signup, env } = await setup(t);
+  const { api: owner } = await signup({
+    email: "flow@biz.test",
+    workspaceName: "Flow CRM",
+    template: "blank",
+    currency: "RUB",
+    locale: "ru",
+  });
+
+  // Rules: StageEnter -> Task, PaymentReceived -> MoveStage to won
+  await owner("rule", {
+    name: "On Proposal",
+    event: "StageEnter",
+    target: "proposal",
+    threshold: 1,
+    action: "Task",
+    review: 0,
+  });
+  await owner("rule", {
+    name: "Auto Win on Pay",
+    event: "PaymentReceived",
+    target: "won",
+    threshold: 1,
+    action: "MoveStage",
+    review: 0,
+  });
+
+  // Smart CSV import with dedupe
+  const imp = await owner("import", {
+    dedupe: true,
+    rows: [
+      { name: "Alice", phone: "+7 (999) 111-22-33", email: "alice@x.test" },
+      { name: "Alice Dup", phone: "79991112233", email: "other@x.test" },
+      { name: "Bob", phone: "+79994445566", email: "" },
+    ],
+  });
+  assert.equal(imp.added, 2);
+  assert.equal(imp.skipped, 1);
+
+  const acc = (await owner("state")).accounts.find((a) => a.name === "Alice");
+  // Deal with line items
+  await owner("deal", {
+    account: acc.id,
+    name: "Repair",
+    cents: 250000,
+    stage: "lead",
+    close_day: "2027-02-01",
+    meta: { _items: [{ name: "Oil", qty: 2, price_cents: 125000 }] },
+  });
+  let d = (await owner("state")).deals[0];
+  assert.ok(d.created > 0);
+  assert.equal(d.closed_at, null);
+  assert.equal(d.meta._items.length, 1);
+
+  // Move to proposal -> triggers StageEnter task
+  await owner("deal", { ...d, stage: "proposal" });
+  let st = await owner("state");
+  assert.ok(st.tasks.some((tk) => tk.name.includes("On Proposal")));
+
+  // Record payment linked to deal -> auto-moves deal to won and sets closed_at
+  await owner("payment", {
+    account: acc.id,
+    deal: d.id,
+    cents: 250000,
+    day: new Date().toISOString().slice(0, 10),
+    memo: "Full paid",
+  });
+  st = await owner("state");
+  assert.equal(st.deals[0].stage, "won");
+  assert.ok(st.deals[0].closed_at > 0);
+  assert.equal(st.payments[0].deal, d.id);
+
+  // Public lead intake form + webhook
+  const intake = await owner("workspace/intake", { enabled: true });
+  assert.ok(intake.token);
+
+  const formRes = await worker.fetch(new Request(origin + "/lead/" + intake.token), env);
+  assert.equal(formRes.status, 200);
+  assert.match(await formRes.text(), /Flow CRM/);
+
+  const hookRes = await worker.fetch(
+    new Request(origin + "/api/intake/" + intake.token, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Web Lead", phone: "+79007778899", deal: "Website Inquiry", amount: 5000 }),
+    }),
+    env,
+  );
+  assert.equal(hookRes.status, 200);
+  st = await owner("state");
+  assert.ok(st.accounts.some((a) => a.name === "Web Lead" && a.source === "Web Form"));
+  assert.ok(st.deals.some((x) => x.name === "Website Inquiry" && x.cents === 500000));
+});
