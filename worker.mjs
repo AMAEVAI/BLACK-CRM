@@ -942,7 +942,13 @@ async function api(req, env) {
       now(),
     );
     check(inv, "Invite is invalid or expired", 404);
-    return json(inv);
+    const isPartner = inv.email === "*partner*";
+    return json({
+      workspaceName: inv.workspaceName,
+      role: inv.role,
+      email: isPartner ? "" : inv.email,
+      isPartner,
+    });
   }
 
   const ipHash = () =>
@@ -1050,10 +1056,11 @@ async function api(req, env) {
       now(),
     );
     check(inv, "Invite is invalid or expired", 404);
+    const isPartner = inv.email === "*partner*";
     const current = await loadSession();
     if (current) {
       check(
-        current.email.toLowerCase() === inv.email.toLowerCase(),
+        isPartner || current.email.toLowerCase() === inv.email.toLowerCase(),
         "Sign in with the invited email address",
         403,
       );
@@ -1074,20 +1081,21 @@ async function api(req, env) {
       ]);
       return json({ ok: true });
     }
+    const targetEmail = isPartner ? emailStr(d.email) : inv.email.toLowerCase();
     const existing = await db.get(
       "SELECT id FROM users WHERE email=?",
-      inv.email.toLowerCase(),
+      targetEmail,
     );
     check(!existing, "Account exists. Sign in first to accept this invite.", 401);
     const userId = uid();
     const sessionToken = randomToken();
     const passwordHash = await hashPassword(passwordStr(d.password));
-    const locale = pick(d.locale || "en", ["en", "ru"]);
+    const locale = pick(d.locale || "ru", ["en", "ru"]);
     await db.batch([
       db.stmt(
         "INSERT INTO users(id,email,name,password_hash,locale) VALUES(?,?,?,?,?)",
         userId,
-        inv.email.toLowerCase(),
+        targetEmail,
         str(d.name, 60),
         passwordHash,
         locale,
@@ -1751,6 +1759,20 @@ async function api(req, env) {
         await limit(db, "connection:" + wsId, 30, 60);
         await connection(env, d);
         break;
+      case "invite/partner": {
+        const role = pick(d.role || "Viewer", ["Viewer", "Editor"]);
+        const token = randomToken();
+        await db.run(
+          "INSERT INTO invites(token_hash,workspace_id,email,role,expires,created_by) VALUES(?,?,?,?,?,?)",
+          await sha256(token),
+          wsId,
+          "*partner*",
+          role,
+          now() + 7 * 86400,
+          me.id,
+        );
+        return json({ token, role, url: url.origin + "/invite/" + token });
+      }
       case "invite": {
         const email = emailStr(d.email);
         const role = pick(d.role, ["Editor", "Viewer"]);

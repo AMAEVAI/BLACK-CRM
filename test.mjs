@@ -663,3 +663,58 @@ test("Khyro parity: promises, requisites/quiet cfg, RBAC cost hiding & withdrawa
   assert.deepEqual(ws.cfg.off_days, [5]);
   assert.equal(ws.cfg.withdrawn_cents, 500000);
 });
+
+test("Partner invite link: owner-only, any-email guest accept, read-only & single-use", async (t) => {
+  const { browser, signup } = await setup(t);
+  const { api: owner } = await signup({
+    email: "owner-p@biz.test",
+    workspaceName: "Partner Biz",
+    template: "installments",
+    currency: "RUB",
+    locale: "ru",
+  });
+
+  const pInv = await owner("invite/partner", { role: "Viewer" });
+  assert.ok(pInv.token);
+  assert.match(pInv.url, /\/invite\//);
+
+  const partner = browser();
+  const info = await partner("invite/info?token=" + pInv.token);
+  assert.equal(info.isPartner, true);
+  assert.equal(info.email, "");
+  assert.equal(info.role, "Viewer");
+  assert.equal(info.workspaceName, "Partner Biz");
+
+  await partner("invite/accept", {
+    token: pInv.token,
+    email: "guest-partner@example.test",
+    name: "Partner Guest",
+    password: "partnerpass123",
+    locale: "ru",
+  });
+
+  // Single-use token invalidated
+  await partner("invite/info?token=" + pInv.token, null, 404);
+  await partner("invite/accept", { token: pInv.token }, 404);
+
+  // Viewer can inspect workspace, cannot mutate or mint links
+  const st = await partner("state");
+  assert.equal(st.workspace.name, "Partner Biz");
+  assert.equal(st.me.role, "Viewer");
+  await partner("task", { name: "Blocked" }, 403);
+  await partner("invite/partner", { role: "Viewer" }, 403);
+
+  // Logged-in user can accept an Editor partner link without matching email
+  const other = browser();
+  await other("signup", {
+    name: "Existing",
+    email: "existing@example.test",
+    password: "existingpass123",
+    workspaceName: "Other Co",
+  });
+  const eInv = await owner("invite/partner", { role: "Editor" });
+  await other("invite/accept", { token: eInv.token });
+  const oState = await other("state");
+  assert.equal(oState.workspace.name, "Partner Biz");
+  assert.equal(oState.me.role, "Editor");
+});

@@ -278,7 +278,7 @@ function showInvite(message = "") {
     refresh();
     return;
   }
-  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>${esc(t("invite_title"))}</h1><p>${esc(t("invite_sub", { workspace: inviteInfo.workspaceName, role: inviteInfo.role }))}</p><form id="inviteForm">${field(t("email"), "email", inviteInfo.email, "email", "disabled")}${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}<button class="dark">${esc(t("invite_accept"))} ${I("arrow-right")}</button></form><p id="error">${esc(message)}</p><small>${esc(t("invite_login_hint"))}</small>${B(esc(t("sign_in")), "authmode:login", "", "plain")}</section></div>`;
+  app.innerHTML = `<div class="login"><section class="auth-wide"><div class="auth-top"><img src="/black.svg" width="42" alt="BLACK">${langSwitch()}</div><h1>${esc(inviteInfo.isPartner ? "Приглашение партнёру" : t("invite_title"))}</h1><p>${esc(t("invite_sub", { workspace: inviteInfo.workspaceName, role: t("role_" + inviteInfo.role) || inviteInfo.role }))}</p><form id="inviteForm">${inviteInfo.isPartner ? field(t("email"), "email", "", "email", 'autocomplete="email"') : field(t("email"), "email", inviteInfo.email, "email", "disabled")}${field(t("your_name"), "name", "", "text", 'maxlength="60"')}${field(t("password"), "password", "", "password", 'minlength="8" maxlength="128" autocomplete="new-password"')}<button class="dark">${esc(t("invite_accept"))} ${I("arrow-right")}</button></form><p id="error">${esc(message)}</p><small>${esc(t("invite_login_hint"))}</small>${B(esc(t("sign_in")), "authmode:login", "", "plain")}</section></div>`;
   refresh();
 }
 
@@ -1715,7 +1715,8 @@ function settings() {
  ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
 </div><div class="stack">
  ${card(t("my_profile"), head(esc(db.name), pill(t("role_" + db.me.role) || db.me.role)) + `<small>${esc(db.me.email)}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
- ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(t("role_" + m.role) || m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x", "mini-act")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email), pill(inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x", "mini-act"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
+ ${owner ? card("Ссылка для партнёра", `<p>Одноразовая ссылка без ввода email — партнёр сам создаст вход и увидит CRM изнутри (действует 7 дней).</p><div class="tools">${B("Ссылка: только просмотр", "partnerlink:Viewer", "copy", "dark")}${B("Ссылка: редактор", "partnerlink:Editor", "copy")}</div>`, "", "Гостевой / партнёрский доступ", "summary") : ""}
+ ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(t("role_" + m.role) || m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x", "mini-act")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email === "*partner*" ? "Партнёрская ссылка" : inv.email), pill(t("role_" + inv.role) || inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x", "mini-act"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
  ${card(
    t("data_sources"),
    Object.entries(db.features)
@@ -3428,6 +3429,8 @@ async function action(key) {
       break;
     case "print":
       return print();
+    case "partnerlink":
+      return commit("invite/partner", { role: s || "Viewer" });
     case "invite":
       return popup(
         t("invite_member"),
@@ -3574,9 +3577,10 @@ app.onsubmit = (e) => {
     } else if (f.id === "inviteForm") {
       const ok = await request("invite/accept", {
         token: inviteToken,
+        email: f.email.value,
         name: f.name.value,
         password: f.password.value,
-        locale: I18N.get(),
+        locale: "ru",
       });
       if (ok) {
         inviteToken = "";
