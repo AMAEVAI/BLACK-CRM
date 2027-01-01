@@ -368,3 +368,57 @@ test("Schedule runs per workspace and AI stays scoped to aggregates", async (t) 
   assert.equal((await a("state")).chats[0].answer, "1 account tracked");
   assert.equal((await b("state")).chats.length, 0);
 });
+
+test("Universal presets, recipes, built-in assistant and deleting reports/jobs/chats/activity", async (t) => {
+  const { signup } = await setup(t);
+  const { api } = await signup({
+    email: "auto@shop.test",
+    workspaceName: "Garage Pro",
+    template: "auto_service",
+    currency: "RUB",
+    locale: "ru",
+  });
+  let s = await api("state");
+  assert.ok(s.recipes.length >= 4);
+  assert.equal(s.workspace.template, "auto_service");
+  assert.ok(s.workspace.stages.some((st) => st.id === "diagnostics"));
+
+  await api("account", { name: "Ivan", health: 45, meta: { car: "BMW X5" } });
+  const acc = (await api("state")).accounts[0];
+  await api("deal", {
+    account: acc.id,
+    name: "ТО",
+    cents: 150000,
+    stage: "diagnostics",
+    close_day: "2027-02-01",
+    meta: { parts_ordered: true },
+  });
+  // Switch preset safely: keeps existing deal stage and merges new fields
+  await api("workspace/template", { template: "installments" });
+  s = await api("state");
+  assert.equal(s.workspace.template, "installments");
+  assert.ok(s.workspace.stages.some((st) => st.id === "diagnostics"));
+  assert.ok(s.workspace.fields.account.some((f) => f.key === "guarantor"));
+  assert.equal(s.deals.length, 1);
+
+  // Built-in assistant answers without external Workers AI
+  await api("ask", { q: "Кто в зоне риска?" });
+  await api("ask", { q: "Сколько открытых сделок?" });
+  s = await api("state");
+  assert.match(s.chats[0].answer, /Открытых сделок: 1/);
+  assert.match(s.chats[1].answer, /Ivan/);
+
+  // Delete chat, activity, report, and job
+  await api("activity", { account: acc.id, kind: "Call", body: "Confirmed" });
+  await api("report", { name: "Snap" });
+  s = await api("state");
+  await api("delete", { kind: "chat", id: s.chats[0].id });
+  await api("delete", { kind: "activity", id: s.activity[0].id });
+  await api("delete", { kind: "report", id: s.reports[0].id });
+  await api("delete", { kind: "job", id: s.jobs[0].id });
+  s = await api("state");
+  assert.equal(s.chats.length, 1);
+  assert.equal(s.activity.length, 0);
+  assert.equal(s.reports.length, 0);
+  assert.equal(s.jobs.length, 0);
+});

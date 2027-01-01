@@ -32,7 +32,24 @@ const colors = {
   purple: "#8a70ff",
 };
 const CURRENCIES = ["USD", "EUR", "GBP", "RUB", "KZT", "AED"];
-const TEMPLATE_IDS = ["agency", "saas", "ecommerce", "blank"];
+const TEMPLATE_IDS = [
+  "installments",
+  "fashion",
+  "auto_sales",
+  "auto_service",
+  "agency",
+  "saas",
+  "ecommerce",
+  "blank",
+];
+const LP_TEMPLATES = [
+  "installments",
+  "fashion",
+  "auto_sales",
+  "auto_service",
+  "agency",
+  "saas",
+];
 
 const pageName = (i) => t("nav_" + i);
 const esc = (v) =>
@@ -141,9 +158,11 @@ function csv(data) {
 }
 
 let taskFilter = "Open",
+  jobFilter = "All",
+  payQuery = "",
   dragDeal = null,
   authMode = "landing",
-  signupTpl = "agency",
+  signupTpl = "installments",
   inviteToken = location.pathname.startsWith("/invite/")
     ? location.pathname.slice(8).split("/")[0]
     : "",
@@ -166,8 +185,13 @@ const today = (ago = 0) =>
   new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
 const when = (ts) =>
   new Date(ts * 1000).toLocaleString(I18N.get() === "ru" ? "ru-RU" : "en-US");
-const empty = (text, action = "") =>
-  `<div class="empty">${I("layers", 26)}<p>${text}</p>${action}</div>`;
+const stLabel = (s) => t("st_" + s);
+const actLabel = (a) => t("act_" + a);
+const statusPill = (s) =>
+  pill(
+    stLabel(s),
+    { Pending: "orange", Queued: "blue", Running: "purple", Done: "green", Failed: "red", Rejected: "red" }[s] || "",
+  );
 const control = (txt, a, i, c = "") => (write ? B(txt, a, i, c) : "");
 const admin = (...args) => (owner ? B(...args) : "");
 const stagesList = () => db?.workspace?.stages || [];
@@ -203,6 +227,9 @@ function showInvite(message = "") {
   refresh();
 }
 
+function empty(text, action = "") {
+  return `<div class="empty">${I("layers", 26)}<p>${text}</p>${action}</div>`;
+}
 function landing() {
   db = null;
   modal.close();
@@ -241,7 +268,7 @@ function landing() {
         </section>
         <section class="lp-card lp-who">
           ${head(esc(t("lp_who_title")), "", esc(t("lp_who_sub")))}
-          <div class="lp-tpls">${TEMPLATE_IDS.map((id) =>
+          <div class="lp-tpls">${LP_TEMPLATES.map((id) =>
             B(
               `<b>${esc(t("tpl_" + id))}</b><small>${esc(t("tpl_" + id + "_desc"))}</small>`,
               "starttpl:" + id,
@@ -493,17 +520,37 @@ const risk = () =>
   db.accounts.filter((a) => a.health !== null && a.health < 60);
 const score = () => db.stats.score ?? "—";
 
-function jobs(max) {
+function jobs(max, items = db.jobs, actions = false) {
   return grid(
-    ["Agent", "Action", "Status", "Time"],
-    db.jobs
-      .slice(0, max)
-      .map((j, i) => [
-        esc(j.action),
-        B(esc(j.name), "job:" + i, "", "plain"),
-        pill(j.status),
+    [
+      t("col_type"),
+      t("col_action"),
+      t("col_status"),
+      t("col_time"),
+      ...(actions ? [""] : []),
+    ],
+    items.slice(0, max).map((j) => {
+      const idx = db.jobs.indexOf(j);
+      const row = [
+        esc(actLabel(j.action)),
+        B(esc(j.name), "job:" + idx, "", "plain"),
+        statusPill(j.status),
         when(j.created),
-      ]),
+      ];
+      if (actions) {
+        row.push(
+          owner
+            ? `<div class="tools">${
+                ["Pending", "Failed"].includes(j.status) && j.action !== "Sync"
+                  ? B(esc(t("approve")), "approve:" + idx, "check", "dark mini-act") +
+                    B(esc(t("reject")), "reject:" + idx, "x", "mini-act")
+                  : ""
+              }${B("", "deljob:" + idx, "trash", "square mini-act", t("delete"))}</div>`
+            : "",
+        );
+      }
+      return row;
+    }),
   );
 }
 
@@ -511,7 +558,14 @@ function brief() {
   const s = db.stats,
     tr = trend(),
     h = db.accounts.filter((x) => x.health >= 80).length;
+  const openIds = new Set(stagesList().filter((st) => st.kind === "open").map((st) => st.id));
+  const pipeSum = db.deals
+    .filter((d) => openIds.has(d.stage))
+    .reduce((sum, d) => sum + d.cents, 0);
   return (
+    (write
+      ? `<div class="quick-bar">${B(esc(t("new_account")), "account", "user-plus", "dark")}${B(esc(t("new_deal")), "deal", "briefcase-business")}${B(esc(t("record_payment")), "payment", "credit-card")}${B(esc(t("new_task")), "task", "check-square")}${owner ? B(esc(t("new_workflow")), "go:5", "workflow") : ""}</div>`
+      : "") +
     kpis(
       [
         [
@@ -522,10 +576,10 @@ function brief() {
             ? (tr.total >= tr.prev ? "+" : "") +
               ((tr.total / tr.prev - 1) * 100).toFixed(1) +
               "%"
-            : days + "d",
+            : t("days_n", { n: days }),
         ],
         [t("active_accounts"), num(s.accounts), "clients", t("all")],
-        [t("at_risk"), s.risk, "risk", "< 60"],
+        [t("open_pipeline"), usd(pipeSum), "go:1", db.deals.filter((d) => openIds.has(d.stage)).length + ""],
         [
           t("open_tasks"),
           s.openTasks,
@@ -548,7 +602,7 @@ ${card(
   )}`,
   link("clients"),
 )}
-${card(t("agent_activity"), jobs(4), B(esc(t("view_all")), "go:4"))}
+${card(t("agent_activity"), jobs(5), B(esc(t("view_all")), "go:4"))}
 ${card(t("portfolio_score"), `<strong>${score()} <small>${esc(s.rated ? t("avg_rating") : t("no_rated"))}</small></strong><div class="meter"><div style="width:${s.score || 0}%"></div></div>${axis([0, 50, 100])}`, link("clients"))}</div>`
   );
 }
@@ -602,13 +656,14 @@ function pipeline() {
   const board = stages
     .map((stage) => {
       const items = db.deals.filter((x) => x.stage === stage.id);
-      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => B(esc(x.name) + "<small>" + esc(db.accounts.find((a) => a.id === x.account)?.name || t("unassigned")) + "</small><small>" + usd(x.cents) + " · " + x.close_day + "</small>", "deal:" + db.deals.indexOf(x), "", "deal")).join("")}</div>`;
+      return `<div class="lane" data-stage="${esc(stage.id)}"><div class="row"><b>${esc(stage.name)}</b>${pill(items.length, stage.color)}</div><p>${amount(items)}</p>${items.map((x) => B(esc(x.name) + "<small>" + esc(db.accounts.find((a) => a.id === x.account)?.name || t("unassigned")) + "</small><small>" + usd(x.cents) + " · " + x.close_day + "</small>", "deal:" + db.deals.indexOf(x), "", "deal")).join("")}${write ? B(esc(t("add")), "dealstage:" + stage.id, "plus", "lane-add") : ""}</div>`;
     })
     .join("");
   return card(
     t("sales_pipeline"),
     '<div class="board">' + board + "</div>",
-    B(esc(t("export")), "dealCSV", "download"),
+    (owner ? B(esc(t("manage_setup")), "bizsetup", "sliders-horizontal") : "") +
+      B(esc(t("export")), "dealCSV", "download"),
     esc(t("pipeline_sub", { amount: amount(open) })),
   );
 }
@@ -627,7 +682,7 @@ function taskTable() {
   return (
     '<div id="tasktable">' +
     grid(
-      [t("task"), t("close_date"), "Priority", ""],
+      [t("task"), t("close_date"), t("col_priority"), ""],
       db.tasks.flatMap((x, i) =>
         (taskFilter === "All" ||
           taskFilter === x.status ||
@@ -646,7 +701,7 @@ function taskTable() {
                     "<small>" +
                     esc(
                       db.accounts.find((a) => a.id === x.account)?.name ||
-                        x.status,
+                        stLabel(x.status),
                     ) +
                     "</small>",
                   "edittask:" + i,
@@ -657,17 +712,45 @@ function taskTable() {
                   x.due || t("no_date"),
                   overdue(x) ? "red" : x.due === today() ? "orange" : "",
                 ),
-                pill(x.priority, x.priority === "High" ? "purple" : ""),
-                control(
+                pill(
+                  x.priority === "High" ? t("prio_high") : t("prio_normal"),
+                  x.priority === "High" ? "purple" : "",
+                ),
+                `<div class="tools">${control(
                   esc(x.status === "Open" ? t("complete") : t("reopen")),
                   "status:" + i,
                   "check",
-                ),
+                  "mini-act",
+                )}${admin("", "deltask:" + i, "trash", "square mini-act", t("delete"))}</div>`,
               ],
             ]
           : [],
       ),
     ) +
+    "</div>"
+  );
+}
+
+function payTable() {
+  const q = payQuery.toLowerCase();
+  const rows = db.payments.flatMap((x, i) => {
+    const accName = db.accounts.find((a) => a.id === x.account)?.name || "";
+    if (q && !(accName + " " + x.memo + " " + x.day + " " + x.source).toLowerCase().includes(q))
+      return [];
+    return [[
+      x.day,
+      esc(accName || "—"),
+      esc(x.source),
+      esc(x.memo),
+      usd(x.cents, x.currency || db.workspace.currency),
+      x.source === "Manual"
+        ? admin(esc(t("remove")), "delpayment:" + i, "trash", "mini-act")
+        : "",
+    ]];
+  });
+  return (
+    '<div id="paytable">' +
+    grid([t("col_date"), t("accounts"), t("col_source"), t("reference"), t("value"), ""], rows) +
     "</div>"
   );
 }
@@ -678,20 +761,9 @@ function metrics() {
     `<div class="grid metric">${card(t("daily_payments"), chart, link("range"), esc(t("days_n", { n: days }) + " · " + db.workspace.currency))}${card(t("period_comparison"), `<strong>${usd(total)}</strong><p>${esc(t("prev_period", { n: days, amount: usd(prev) }))}</p>${pill(prev ? (((total - prev) * 100) / prev).toFixed(1) + "%" : t("no_base"), total >= prev ? "green" : "orange")}`)}</div>` +
     card(
       t("payment_ledger"),
-      grid(
-        ["Date", t("accounts"), "Source", t("reference"), t("value"), ""],
-        db.payments.map((x, i) => [
-          x.day,
-          esc(db.accounts.find((a) => a.id === x.account)?.name || "—"),
-          esc(x.source),
-          esc(x.memo),
-          usd(x.cents, x.currency || db.workspace.currency),
-          x.source === "Manual"
-            ? admin(esc(t("remove")), "delpayment:" + i, "trash")
-            : "",
-        ]),
-      ),
-      "",
+      payTable(),
+      '<input class="find payfind" placeholder="' + esc(t("search_payments")) + '" value="' + esc(payQuery) + '">' +
+        control(esc(t("record_payment")), "payment", "plus", "dark"),
       esc(t("all_time", { amount: usd(db.stats.totalCents) })),
     )
   );
@@ -699,16 +771,39 @@ function metrics() {
 
 function ask() {
   const x = db.chats[chat];
-  return `<div class="split">${card(t("ask_black"), control(esc(t("new_question")), "newchat", "plus", "dark line") + db.chats.map((c, i) => B(esc(c.question), "chat:" + i, "message-circle", "line " + (i === chat ? "active" : ""))).join(""), "", esc(t("private_history")), "side")}
- <section class="chat"><div class="conversation">${x ? `<div class="bubble">${esc(x.question)}</div><div class="reply"><h3>${I("sparkles")} Black</h3><p>${esc(x.answer)}</p><small>${when(x.created)}</small></div>` : empty(esc(t("ask_empty")))}</div>
- ${(db.features.AI || db.demo) && write ? '<form id="ask"><textarea required maxlength="1500" placeholder="' + esc(t("ask_placeholder")) + '" aria-label="Question"></textarea><div class="row"><small>' + esc(db.demo ? t("ask_demo_hint") : t("ask_hint")) + '</small><button class="dark" aria-label="Send">' + I("arrow-up") + "</button></div></form>" : empty(esc(t("ask_not_configured")), link("go:7"))}</section></div>`;
+  const chips = [
+    "ask_chip_rev",
+    "ask_chip_deals",
+    "ask_chip_risk",
+    "ask_chip_late",
+    "ask_chip_top",
+  ];
+  const hint = db.demo
+    ? t("ask_demo_hint")
+    : db.features.AI
+      ? t("ask_hint")
+      : t("ask_local_hint");
+  return `<div class="split">${card(t("ask_black"), control(esc(t("new_question")), "newchat", "plus", "dark line") + db.chats.map((c, i) => `<div class="row entry ${i === chat ? "active" : ""}">${B(esc(c.question), "chat:" + i, "message-circle", "item")}${B("", "delchat:" + i, "trash", "square mini-act", t("delete"))}</div>`).join(""), "", esc(t("private_history")), "side")}
+ <section class="chat"><div class="conversation">${x ? `<div class="bubble">${esc(x.question)}</div><div class="reply"><h3>${I("sparkles")} ${esc(t("ask_black"))}</h3><p>${esc(x.answer)}</p><small>${when(x.created)}</small></div>` : empty(esc(t("ask_empty")))}</div>
+ ${write ? '<div class="chips">' + chips.map((ck) => B(esc(t(ck)), "askchip:" + ck)).join("") + '</div><form id="ask"><textarea required maxlength="1500" placeholder="' + esc(t("ask_placeholder")) + '" aria-label="Question"></textarea><div class="row"><small>' + esc(hint) + '</small><button class="dark" aria-label="Send">' + I("arrow-up") + "</button></div></form>" : empty(esc(t("no_records")))}</section></div>`;
 }
 
+const jobFilters = ["All", "Pending", "Done", "Failed"];
+const jobFilterLabels = () => [t("all"), t("pending"), t("done"), t("errors")];
+
 function agents() {
-  return `<div class="grid">${card(t("run_history"), jobs(300), pill(pending().length + " pending", "orange"))}<div class="stack">${card(
+  const filtered = db.jobs.filter((j) => jobFilter === "All" || j.status === jobFilter);
+  return `<div class="grid">${card(
+    t("run_history"),
+    jobs(300, filtered, true),
+    '<div class="seg">' + list(jobFilterLabels(), jobFilters.indexOf(jobFilter), "jobfilter") + "</div>",
+  )}<div class="stack">${card(
     t("approval_inbox"),
     pending()
-      .map((x) => B(esc(x.name), "job:" + db.jobs.indexOf(x), "shield", "line"))
+      .map((x) => {
+        const idx = db.jobs.indexOf(x);
+        return `<div class="row entry">${B(esc(x.name), "job:" + idx, "shield", "item")}${owner ? B(esc(t("approve")), "approve:" + idx, "check", "dark mini-act") + B("", "reject:" + idx, "x", "square mini-act", t("reject")) : ""}</div>`;
+      })
       .join("") || empty(esc(t("all_clear"))),
   )}${card(
     t("active_workflows"),
@@ -721,33 +816,97 @@ function agents() {
 }
 
 function flows() {
+  const recipes = db.recipes || [];
+  const recipeBlock = owner
+    ? card(
+        t("recipes_title"),
+        `<div class="recipe-grid">${recipes
+          .map(
+            (rc, i) =>
+              `<div class="recipe-card"><div><b>${esc(rc.title)}</b><small>${esc(rc.desc)}</small></div>${B(esc(t("add")), "recipe:" + i, "plus", "dark")}</div>`,
+          )
+          .join("")}</div>`,
+        "",
+        esc(t("recipes_sub")),
+      )
+    : "";
+
   const x = db.rules[rule] || db.rules[0];
   if (!x)
-    return card(
-      "",
-      empty(esc(t("no_active_workflows")), admin(esc(t("new_workflow")), "newrule", "plus", "dark")),
+    return (
+      recipeBlock +
+      card(
+        "",
+        empty(
+          esc(t("no_active_workflows")),
+          admin(esc(t("new_workflow")), "newrule", "plus", "dark"),
+        ),
+      )
     );
+  const idx = db.rules.indexOf(x);
   const nodes = [
-    ["Trigger", x.event === "Created" ? "New account" : "Health drops"],
-    ["Condition", x.threshold === 101 ? "Any score (incl. unrated)" : "< " + x.threshold],
-    ["Review", x.review ? "Owner approval" : "Automatic"],
-    ["Action", x.action],
+    [
+      t("rule_when"),
+      x.event === "Created" ? t("rule_when_created") : t("rule_when_decline"),
+    ],
+    [
+      t("rule_if"),
+      x.threshold === 101
+        ? t("rule_if_all")
+        : t("rule_if_below", { n: x.threshold }),
+    ],
+    [
+      t("rule_review"),
+      x.review ? t("rule_review_yes") : t("rule_review_no"),
+    ],
+    [t("rule_then"), actLabel(x.action)],
   ];
-  return `<div class="split">${card(t("workflows"), db.rules.map((r, i) => `<div class="row entry ${r === x ? "active" : ""}">${B(esc(r.name), "rule:" + i, "", "item") + (owner ? toggle(r.active, "flip:" + i) : pill(r.active ? "Live" : "Paused"))}</div>`).join(""), "", "", "side")}
- ${card(esc(x.name), '<div class="tree">' + nodes.map(([k, v], i) => `<div class="node"><div class="box">${I(["zap", "git-branch", "shield", "play"][i])}<div><small>${k}</small>${esc(v)}</div></div></div>`).join("") + link("go:4", "History") + "</div>", admin(esc(t("edit")), "editrule:" + db.rules.indexOf(x), "pencil") + pill(x.active ? "Live" : "Paused"), "", "canvas")}</div>`;
+  return (
+    recipeBlock +
+    `<div class="split">${card(
+      t("workflows"),
+      db.rules
+        .map(
+          (r, i) =>
+            `<div class="row entry ${r === x ? "active" : ""}">${B(esc(r.name), "rule:" + i, "", "item") + (owner ? toggle(r.active, "flip:" + i) + B("", "delrule:" + i, "trash", "square mini-act", t("delete")) : pill(r.active ? t("on") : t("off")))}</div>`,
+        )
+        .join(""),
+      admin(esc(t("add")), "newrule", "plus", "dark mini-act"),
+      "",
+      "side",
+    )}
+ ${card(
+   esc(x.name),
+   '<div class="tree">' +
+     nodes
+       .map(
+         ([k, v], i) =>
+           `<div class="node"><div class="box">${I(["zap", "git-branch", "shield", "play"][i])}<div><small>${esc(k)}</small>${esc(v)}</div></div></div>`,
+       )
+       .join("") +
+     link("go:4", t("nav_4")) +
+     "</div>",
+   admin(esc(t("edit")), "editrule:" + idx, "pencil") +
+     admin(esc(t("delete")), "delrule:" + idx, "trash") +
+     pill(x.active ? t("on") : t("off"), x.active ? "green" : ""),
+   "",
+   "canvas",
+ )}</div>`
+  );
 }
 
 function reports() {
   const x = db.reports[report] || db.reports[0],
-    s = x && JSON.parse(x.content);
+    s = x && JSON.parse(x.content),
+    rIdx = x ? db.reports.indexOf(x) : -1;
   return `<div class="grid reports">${card(
-    x ? esc(x.name) : "Snapshot",
+    x ? esc(x.name) : t("nav_6"),
     x
       ? '<div class="doc">' +
           I("files", 55) +
           "</div>" +
           [
-            [t("all_time", { amount: "" }).replace(/ · $/, ""), usd(s.totalCents)],
+            [t("report_total"), usd(s.totalCents)],
             [t("days_n", { n: 30 }), usd(s.last30Cents)],
             [t("accounts"), s.accounts],
             [t("at_risk"), s.risk],
@@ -756,8 +915,8 @@ function reports() {
           ]
             .map(([k, v]) => head(esc(k), pill(v)))
             .join("") +
-          B(esc(t("print_pdf")), "print", "printer", "dark")
-      : empty(esc(t("no_records"))),
+          `<div class="tools">${B(esc(t("print_pdf")), "print", "printer", "dark")}${admin(esc(t("delete")), "delreport:" + rIdx, "trash")}</div>`
+      : empty(esc(t("no_records")), control(esc(t("generate_report")), "generate", "plus", "dark")),
     "",
     x ? when(x.created) : "",
     "summary",
@@ -765,10 +924,11 @@ function reports() {
  ${card(
    t("report_archive"),
    grid(
-     ["Report", "Created"],
+     [t("col_report"), t("col_created"), ...(owner ? [""] : [])],
      db.reports.map((r, i) => [
        B(esc(r.name), "report:" + i, "file", "plain"),
        when(r.created),
+       ...(owner ? [B("", "delreport:" + i, "trash", "square mini-act", t("delete"))] : []),
      ]),
    ),
    pill(db.config.weekly ? t("weekly_on") : t("manual")),
@@ -780,14 +940,14 @@ function settings() {
     return (
       '<div class="two">' +
       card(
-        "Demo workspace",
-        "<p>Fictional customers and payments. Changes stay local until reset.</p>" +
-          B("Return to live", "space", "arrow-right", "dark") +
+        t("demo"),
+        `<p>${esc(t("demo_banner"))}</p>` +
+          B("Live", "space", "arrow-right", "dark") +
           B(esc(t("reset_demo")), "resetdemo", "rotate-ccw"),
       ) +
       card(
         t("business_setup"),
-        `<p>${esc(db.workspace.name)} · ${esc(db.workspace.currency)} · ${stagesList().length} stages</p>`,
+        `<p>${esc(db.workspace.name)} · ${esc(db.workspace.currency)} · ${stagesList().length}</p>`,
       ) +
       "</div>"
     );
@@ -804,6 +964,24 @@ function settings() {
    esc(t("business_setup_sub")),
    "summary",
  )}
+ ${owner ? card(
+   t("apply_preset"),
+   `<div class="preset-grid">${TEMPLATE_IDS.map((id) =>
+     B(
+       `<b>${esc(t("tpl_" + id))}</b><small>${esc(t("tpl_" + id + "_desc"))}</small>`,
+       "applytpl:" + id,
+       "",
+       "preset-btn" + (db.workspace.template === id ? " current" : ""),
+     ),
+   ).join("")}</div>`,
+   "",
+   esc(t("apply_preset_sub")),
+   "summary",
+ ) : ""}
+ ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
+</div><div class="stack">
+ ${card(t("my_profile"), head(esc(db.name), pill(t("role_" + db.me.role) || db.me.role)) + `<small>${esc(db.me.email)}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
+ ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(t("role_" + m.role) || m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x", "mini-act")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email), pill(inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x", "mini-act"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
  ${card(
    t("data_sources"),
    Object.entries(db.features)
@@ -812,7 +990,7 @@ function settings() {
          k === "AI" ? "Workers AI" : k,
          pill(on ? (k === "Stripe" && db.stripeTest ? t("test_key") : t("configured")) : t("off"), on ? "green" : "") +
            (on && ["Stripe", "HubSpot"].includes(k)
-             ? admin(esc(t("sync_btn")), "sync:" + k, "refresh-cw")
+             ? admin(esc(t("sync_btn")), "sync:" + k, "refresh-cw", "mini-act")
              : ""),
        ),
      )
@@ -821,11 +999,7 @@ function settings() {
    "",
    "summary",
  )}
- ${card(t("scheduled_jobs"), head(esc(t("sync_sources")), owner ? toggle(db.config.sync, "config:sync") : pill(db.config.sync ? t("on") : t("off")), esc(t("every_15m"))) + head(esc(t("weekly_snapshot")), owner ? toggle(db.config.weekly, "config:weekly") : pill(db.config.weekly ? t("on") : t("off")), esc(t("weekly_sub"))), "", "", "summary")}
-</div><div class="stack">
- ${card(t("my_profile"), head(esc(db.name), pill(db.me.role)) + `<small>${esc(db.me.email)}</small>`, B(esc(t("edit")), "profile", "pencil") + B(esc(t("sign_out")), "logout", "log-out"))}
- ${owner ? card(t("team_access"), db.team.map((m, i) => head(esc(m.name) + `<small>${esc(m.email)}</small>`, pill(m.role) + (m.id === db.me.id || m.role === "Owner" ? "" : B(esc(t("revoke")), "revoke:" + i, "x")))).join("") + (db.invites.length ? `<hr><small>${esc(t("pending_invites"))}</small>` + db.invites.map((inv, i) => head(esc(inv.email), pill(inv.role, "orange") + B(esc(t("revoke")), "revokeinv:" + i, "x"))).join("") : ""), B(esc(t("invite_member")), "invite", "plus", "dark"), esc(t("team_sub")), "summary") : ""}
- ${card(t("accounts"), B(esc(t("export")) + " CSV", "accountsCSV", "download") + B(esc(t("manage")), "clients", "users") + B(esc(t("new_workspace")), "newws", "plus"))}
+ ${card(t("accounts"), B(esc(t("export")) + " CSV", "accountsCSV", "download") + B(esc(t("import")), "import", "upload") + B(esc(t("manage")), "clients", "users") + B(esc(t("new_workspace")), "newws", "plus"))}
 </div></div>`;
 }
 
@@ -1169,6 +1343,54 @@ async function action(key) {
     }
     case "bizsetup":
       return openBusinessSetup();
+    case "applytpl":
+      return confirmAction(
+        t("apply_preset"),
+        t("preset_confirm", { name: t("tpl_" + s) }),
+        "workspace/template",
+        { template: s },
+      );
+    case "recipe": {
+      const rc = (db.recipes || [])[i];
+      if (!rc) return;
+      return commit("rule", {
+        name: rc.title,
+        event: rc.event,
+        threshold: rc.threshold,
+        action: rc.action,
+        review: rc.review,
+      });
+    }
+    case "jobfilter":
+      jobFilter = jobFilters[i];
+      break;
+    case "askchip":
+      return commit("ask", { q: t(s) });
+    case "delchat":
+      return commit("delete", { kind: "chat", id: db.chats[i].id }, () => {
+        chat = 0;
+      });
+    case "deljob":
+      return confirmAction(
+        t("delete"),
+        t("confirm_del_generic", { name: db.jobs[i].name }),
+        "delete",
+        { kind: "job", id: db.jobs[i].id },
+      );
+    case "delreport":
+      return confirmAction(
+        t("delete"),
+        t("confirm_del_generic", { name: db.reports[i].name }),
+        "delete",
+        { kind: "report", id: db.reports[i].id },
+      );
+    case "delactivity": {
+      const ev = db.activity[i];
+      const acc = db.accounts.find((a) => a.id === ev.account);
+      return commit("delete", { kind: "activity", id: ev.id }, () => {
+        if (acc) accountView(acc);
+      });
+    }
     case "resetdemo":
       return confirmAction(t("reset_demo"), "Reset sample data?", "resetDemo", {});
     case "go":
@@ -1309,8 +1531,9 @@ async function action(key) {
         id: db.deals[i].id,
       });
     case "accountdeal":
+    case "dealstage":
     case "deal": {
-      const dItem = a === "accountdeal" ? null : db.deals[i];
+      const dItem = a === "deal" ? db.deals[i] : null;
       if (!write)
         return popup(
           dItem.name,
@@ -1345,7 +1568,7 @@ async function action(key) {
             t("stage"),
             "stage",
             stagesList().map((st) => [st.id, st.name]),
-            dItem?.stage || stagesList()[0]?.id,
+            a === "dealstage" ? s : dItem?.stage || stagesList()[0]?.id,
           ) +
           field(t("close_date"), "close_day", dItem?.close_day || today(), "date") +
           renderCustomInputs("deal", dItem?.meta) +
@@ -1389,10 +1612,12 @@ async function action(key) {
           }),
       );
     case "delaccount":
-      return confirmAction(t("delete"), x.name, "delete", {
-        kind: "account",
-        id: x.id,
-      });
+      return confirmAction(
+        t("delete"),
+        t("confirm_del_client", { name: x.name }),
+        "delete",
+        { kind: "account", id: x.id },
+      );
     case "delpayment":
       return confirmAction(t("remove"), db.payments[i].memo, "delete", {
         kind: "payment",
@@ -1400,7 +1625,7 @@ async function action(key) {
       });
     case "range":
       return popup(
-        "Period",
+        t("period"),
         list(
           [t("days_n", { n: 7 }), t("days_n", { n: 30 }), t("days_n", { n: 90 })],
           [7, 30, 90].indexOf(days),
@@ -1437,7 +1662,15 @@ async function action(key) {
             tk ? tk.account : x?.id,
           ) +
           `<label>${esc(t("close_date"))}<input type="date" name="due" value="${esc(tk?.due || "")}"></label>` +
-          select("Priority", "priority", ["Normal", "High"], tk?.priority) +
+          select(
+            t("col_priority"),
+            "priority",
+            [
+              ["Normal", t("prio_normal")],
+              ["High", t("prio_high")],
+            ],
+            tk?.priority,
+          ) +
           (tk ? admin(esc(t("delete")), "deltask:" + i, "trash") : ""),
         (d) =>
           commit("task", { ...d, id: tk?.id }, () => {
@@ -1463,12 +1696,16 @@ async function action(key) {
         return popup(c.name, esc([c.position, c.phone, c.email].join(" · ")));
       return popup(
         c ? t("edit") : t("contact"),
-        field("Full name", "name", c?.name) +
-          ["position", "email", "phone"]
+        field(t("full_name"), "name", c?.name) +
+          [
+            ["position", t("position")],
+            ["email", t("email")],
+            ["phone", t("phone")],
+          ]
             .map(
-              (k) =>
+              ([k, lbl]) =>
                 "<label>" +
-                k.toUpperCase() +
+                esc(lbl) +
                 '<input name="' +
                 k +
                 '" type="' +
@@ -1493,8 +1730,19 @@ async function action(key) {
     case "activity":
       return popup(
         t("log"),
-        select("Type", "kind", ["Call", "Meeting", "Email", "Note"]) +
-          '<textarea required name="body" maxlength="2000" rows="5"></textarea>',
+        select(
+          t("col_type"),
+          "kind",
+          [
+            ["Call", t("act_Call")],
+            ["Meeting", t("act_Meeting")],
+            ["Email", t("act_Email")],
+            ["Note", t("act_Note")],
+          ],
+        ) +
+          '<textarea required name="body" maxlength="2000" rows="5" placeholder="' +
+          esc(t("note_ph")) +
+          '"></textarea>',
         (d) =>
           commit("activity", { ...d, account: x.id }, () => accountView(x)),
       );
@@ -1511,13 +1759,15 @@ async function action(key) {
       break;
     case "job":
       return popup(
-        j.action + " · " + j.status,
+        actLabel(j.action) + " · " + stLabel(j.status),
         `<p>${esc(j.name)}</p><small>${when(j.created)} · ${esc(j.actor)}</small>` +
-          (owner &&
-          ["Pending", "Failed"].includes(j.status) &&
-          j.action !== "Sync"
-            ? B("Approve", "approve:" + i, "check", "dark") +
-              B("Reject", "reject:" + i, "x")
+          (owner
+            ? `<div class="tools">${
+                ["Pending", "Failed"].includes(j.status) && j.action !== "Sync"
+                  ? B(esc(t("approve")), "approve:" + i, "check", "dark") +
+                    B(esc(t("reject")), "reject:" + i, "x")
+                  : ""
+              }${B(esc(t("delete")), "deljob:" + i, "trash")}</div>`
             : ""),
       );
     case "approve":
@@ -1534,19 +1784,36 @@ async function action(key) {
     case "newrule":
     case "editrule":
       return popup(
-        t("workflows"),
-        field("Action title", "name", r?.name) +
-          select("Event", "event", ["Created", "Decline"], r?.event) +
-          field("Health below · 101 = all", "threshold", r?.threshold ?? 60, "number", 'min="1" max="101"') +
-          select("Action", "action", ["Task", "Report", "Slack"], r?.action) +
+        r ? t("edit_workflow") : t("new_workflow"),
+        field(t("col_action"), "name", r?.name, "text", `placeholder="${esc(t("rule_title_ph"))}"`) +
           select(
-            "Review",
+            t("rule_when"),
+            "event",
+            [
+              ["Created", t("rule_when_created")],
+              ["Decline", t("rule_when_decline")],
+            ],
+            r?.event,
+          ) +
+          field(t("rule_threshold_label"), "threshold", r?.threshold ?? 101, "number", 'min="1" max="101"') +
+          select(
+            t("rule_then"),
+            "action",
+            [
+              ["Task", t("act_Task")],
+              ["Report", t("act_Report")],
+              ["Slack", t("act_Slack")],
+            ],
+            r?.action,
+          ) +
+          select(
+            t("rule_review"),
             "review",
             [
-              [1, "Require approval"],
-              [0, "Automatic"],
+              [1, t("rule_review_yes")],
+              [0, t("rule_review_no")],
             ],
-            r?.review ?? 1,
+            r?.review ?? 0,
           ) +
           (r ? B(esc(t("delete")), "delrule:" + i, "trash") : ""),
         (d) =>
@@ -1570,7 +1837,7 @@ async function action(key) {
     case "generate":
       return popup(
         t("generate_report"),
-        field("Report title", "name", "Revenue · " + today()),
+        field(t("report_title"), "name", t("nav_6") + " · " + today()),
         (d) => commit("report", d, () => go(6)),
       );
     case "report":
@@ -1582,7 +1849,10 @@ async function action(key) {
       return popup(
         t("invite_member"),
         field(t("email"), "email", "", "email") +
-          select("Role", "role", ["Editor", "Viewer"]),
+          select(t("role"), "role", [
+            ["Editor", t("role_Editor")],
+            ["Viewer", t("role_Viewer")],
+          ]),
         (d) => commit("invite", d),
         t("invite_member"),
       );
@@ -1738,7 +2008,11 @@ app.onsubmit = (e) => {
 };
 
 document.oninput = (e) => {
-  if (e.target.matches(".find")) {
+  if (e.target.matches(".payfind")) {
+    payQuery = e.target.value;
+    $("#paytable").outerHTML = payTable();
+    refresh();
+  } else if (e.target.matches(".find")) {
     query = e.target.value;
     $("#tasktable").outerHTML = taskTable();
     refresh();
@@ -1850,7 +2124,10 @@ function accountView(record) {
           .map(
             (ev) =>
               '<div class="event">' +
-              pill(ev.kind, "purple") +
+              head(
+                pill(t("act_" + ev.kind) || ev.kind, "purple"),
+                admin("", "delactivity:" + db.activity.indexOf(ev), "trash", "square mini-act", t("delete")),
+              ) +
               "<p>" +
               esc(ev.body) +
               "</p><small>" +

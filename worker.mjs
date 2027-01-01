@@ -4,6 +4,7 @@ import {
   STAGE_COLORS,
   STAGE_KINDS,
   TEMPLATE_IDS,
+  getRecipes,
   getTemplate,
 } from "./templates.mjs";
 
@@ -1053,6 +1054,7 @@ async function api(req, env) {
       team,
       invites,
       config: config || { workspace_id: wsId, weekly: 0, sync: 0 },
+      recipes: getRecipes(me.locale || "en"),
       stats,
       features: features(env),
       canConnect: owner && !!env.vault,
@@ -1325,7 +1327,10 @@ async function api(req, env) {
   else if (path === "ask") {
     await limit(db, "ask:" + wsId + ":" + me.id, 30, 3600);
     const q = str(d.q, 1500),
-      answer = demo ? await sampleAnswer(db, wsId, ws, q) : await ai(env, db, wsId, q);
+      answer =
+        !demo && features(env).AI
+          ? await ai(env, db, wsId, q)
+          : await sampleAnswer(db, wsId, ws, q, me.locale || "en");
     await db.run(
       "INSERT INTO chats(id,workspace_id,member,question,answer) VALUES(?,?,?,?,?)",
       uid(),
@@ -1337,6 +1342,43 @@ async function api(req, env) {
   } else {
     check(owner, "Owner access required", 403);
     switch (path) {
+      case "workspace/template": {
+        const tplId = pick(d.template, TEMPLATE_IDS);
+        const tpl = getTemplate(tplId, me.locale || "en");
+        const dealRows = await db.all(
+          "SELECT DISTINCT stage FROM deals WHERE workspace_id=?",
+          wsId,
+        );
+        let stages = ws.stages;
+        if (dealRows.length === 0) {
+          stages = tpl.stages;
+        } else {
+          const have = new Set(stages.map((s) => s.id));
+          stages = [...stages];
+          for (const st of tpl.stages) {
+            if (!have.has(st.id) && stages.length < 12) stages.push(st);
+          }
+        }
+        const fields = {
+          account: [...ws.fields.account],
+          deal: [...ws.fields.deal],
+        };
+        for (const entity of ["account", "deal"]) {
+          const have = new Set(fields[entity].map((f) => f.key));
+          for (const f of tpl.fields[entity]) {
+            if (!have.has(f.key) && fields[entity].length < 15)
+              fields[entity].push(f);
+          }
+        }
+        await db.run(
+          "UPDATE workspaces SET template=?,stages_json=?,fields_json=? WHERE id=?",
+          tpl.id,
+          JSON.stringify(stages),
+          JSON.stringify(fields),
+          wsId,
+        );
+        break;
+      }
       case "workspace/settings": {
         const name = str(d.name, 80);
         const currency = pick(d.currency, CURRENCIES, "Unsupported currency");
@@ -1496,6 +1538,31 @@ async function api(req, env) {
             id,
             wsId,
           );
+        else if (d.kind === "report")
+          await db.run(
+            "DELETE FROM reports WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
+        else if (d.kind === "job")
+          await db.run(
+            "DELETE FROM jobs WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
+        else if (d.kind === "activity")
+          await db.run(
+            "DELETE FROM activity WHERE id=? AND workspace_id=?",
+            id,
+            wsId,
+          );
+        else if (d.kind === "chat")
+          await db.run(
+            "DELETE FROM chats WHERE id=? AND workspace_id=? AND member=?",
+            id,
+            wsId,
+            me.id,
+          );
         else check(false);
         break;
       case "rule": {
@@ -1604,49 +1671,74 @@ export default {
   },
 };
 
-async function sampleAnswer(db, wsId, ws, q) {
+async function sampleAnswer(db, wsId, ws, q, locale = "en") {
+  const ru = locale === "ru" || /[а-яё]/i.test(q);
+  const fmt = (cents) =>
+    (cents / 100).toLocaleString(ru ? "ru-RU" : "en-US", {
+      maximumFractionDigits: 2,
+    }) +
+    " " +
+    ws.currency;
   const s = await overview(db, wsId);
-  if (/risk|health|риск/i.test(q)) {
+  if (/overdue|late|task|просроч|задач/i.test(q)) {
+    const overdue = await db.all(
+      "SELECT t.name,f.due FROM tasks t JOIN followups f ON f.task=t.id AND f.workspace_id=t.workspace_id WHERE t.workspace_id=? AND t.status='Open' AND f.due<date('now') ORDER BY f.due LIMIT 8",
+      wsId,
+    );
+    if (!overdue.length)
+      return ru
+        ? `Просроченных задач нет. Всего открытых задач: ${s.openTasks}.`
+        : `No overdue tasks. Open tasks total: ${s.openTasks}.`;
+    return (
+      (ru ? `Просрочено задач: ${overdue.length}. ` : `Overdue tasks: ${overdue.length}. `) +
+      overdue.map((t) => `${t.name} (${t.due})`).join(", ")
+    );
+  }
+  if (/risk|health|debt|риск|долг|проблем/i.test(q)) {
     const list = await db.all(
       "SELECT name,health FROM accounts WHERE workspace_id=? AND health<60 ORDER BY health LIMIT 8",
       wsId,
     );
+    if (!list.length)
+      return ru
+        ? `Клиентов в зоне риска (рейтинг ниже 60) нет. Всего клиентов: ${s.accounts}.`
+        : `No accounts at risk (health below 60). Total accounts: ${s.accounts}.`;
     return (
-      s.risk +
-      " accounts are at risk. " +
-      list.map((t) => t.name + " (" + t.health + ")").join(", ")
+      (ru
+        ? `Клиентов в зоне риска: ${s.risk}. `
+        : `${s.risk} accounts are at risk. `) +
+      list.map((t) => `${t.name} (${t.health})`).join(", ")
     );
   }
-  if (/deal|pipeline|сделк/i.test(q)) {
-    const closed = ws.stages
-      .filter((st) => st.kind !== "open")
+  if (/deal|pipeline|сдел[а-яё]*|воронк|продаж/i.test(q)) {
+    const openIds = ws.stages
+      .filter((st) => st.kind === "open")
       .map((st) => "'" + st.id.replace(/[^a-z0-9_-]/g, "") + "'")
       .join(",");
     const x = await db.get(
       "SELECT count(*) n,coalesce(sum(cents),0) value FROM deals WHERE workspace_id=?" +
-        (closed ? " AND stage NOT IN (" + closed + ")" : ""),
+        (openIds ? " AND stage IN (" + openIds + ")" : ""),
       wsId,
     );
+    return ru
+      ? `Открытых сделок: ${x.n} на сумму ${fmt(x.value)}. Оплаты учитываются отдельно в разделе Метрики.`
+      : `${x.n} open deals worth ${fmt(x.value)}. Actual payments are tracked separately in Metrics.`;
+  }
+  if (/top|best|лучш|топ/i.test(q)) {
+    const top = await db.all(
+      "SELECT a.name,sum(p.cents) total FROM payments p JOIN accounts a ON a.id=p.account AND a.workspace_id=p.workspace_id WHERE p.workspace_id=? GROUP BY a.id ORDER BY total DESC LIMIT 5",
+      wsId,
+    );
+    if (!top.length)
+      return ru
+        ? "Платежей с привязкой к клиентам пока нет."
+        : "No client payments recorded yet.";
     return (
-      x.n +
-      " open deals worth " +
-      (x.value / 100).toLocaleString("en-US") +
-      " " +
-      ws.currency +
-      "."
+      (ru ? "Топ клиентов по оплатам: " : "Top clients by payments: ") +
+      top.map((t) => `${t.name} — ${fmt(t.total)}`).join(", ")
     );
   }
-  return (
-    "Last 30 days: " +
-    (s.last30Cents / 100).toLocaleString("en-US") +
-    " " +
-    ws.currency +
-    " in payments. " +
-    s.accounts +
-    " accounts, " +
-    s.risk +
-    " at risk and " +
-    s.openTasks +
-    " open tasks. Try asking about pipeline or risk."
-  );
+  return ru
+    ? `За 30 дней поступило: ${fmt(s.last30Cents)}. Всего за всё время: ${fmt(s.totalCents)}. Клиентов: ${s.accounts}, в зоне риска: ${s.risk}, открытых задач: ${s.openTasks}. Спросите про «сделки», «риски», «просроченные задачи» или «топ клиентов».`
+    : `Last 30 days: ${fmt(s.last30Cents)}. All time: ${fmt(s.totalCents)}. Accounts: ${s.accounts}, at risk: ${s.risk}, open tasks: ${s.openTasks}. Try asking about "pipeline", "risk", "overdue tasks", or "top clients".`;
 }
