@@ -217,7 +217,7 @@ let db,
   owner,
   write,
   page = 0,
-  expanded = false,
+  expanded = window.innerWidth > 900,
   days = 30,
   day = 0,
   rule = 0,
@@ -589,14 +589,38 @@ function route() {
 }
 
 function render() {
-  const nav = (i) =>
-    B(
-      expanded ? esc(pageName(i)) : "",
-      "go:" + i,
-      icons[i],
-      page === i ? "active" : "",
-      pageName(i),
-    );
+  const ru = I18N.get() === "ru";
+  const inst = installmentStats();
+  const isInst = isInstallmentMode();
+  const navBtn = (label, act, ic, active = false, badge = 0, badgeCls = "") =>
+    `<button type="button" class="nav-it ${active ? "active" : ""}" data-a="${act}" title="${esc(label)}" aria-label="${esc(label)}">${I(ic, 17)}${
+      expanded
+        ? `<span class="nav-txt">${esc(label)}</span>${badge > 0 ? `<em class="nav-badge ${badgeCls}">${badge}</em>` : ""}`
+        : badge > 0
+          ? `<i class="nav-dot ${badgeCls}"></i>`
+          : ""
+    }</button>`;
+
+  const mainGroup = [
+    navBtn(pageName(0), "go:0", icons[0], page === 0),
+    navBtn(tu("clients"), "clients", "users", false),
+    navBtn(pageName(1), "go:1", icons[1], page === 1),
+    navBtn(pageName(2), "go:2", icons[2], page === 2),
+    isInst
+      ? navBtn(t("inst_debtors").split(" ")[0], "debtors", "calendar-clock", false, inst.overdueRows.length, "red")
+      : navBtn(t("at_risk"), "risk", "triangle-alert", false, risk().length, "red"),
+    navBtn(pageName(6), "go:6", icons[6], page === 6),
+  ].join("");
+
+  const toolsGroup = [
+    isInst ? navBtn(t("calc_btn"), "opencalc", "circle-dollar-sign", false) : "",
+    navBtn(pageName(5), "go:5", icons[5], page === 5),
+    navBtn(pageName(4), "go:4", icons[4], page === 4, pending().length, "orange"),
+    navBtn(pageName(3), "go:3", icons[3], page === 3),
+  ]
+    .filter(Boolean)
+    .join("");
+
   const add = control(esc(tu("newClient")), "account", "plus", "dark"),
     pay = control(esc(t("record_payment")), "payment", "credit-card", "dark"),
     generate = control(esc(t("generate_report")), "generate", "file-plus", "dark");
@@ -631,12 +655,26 @@ function render() {
     pageName(6),
     t("workspace_settings"),
   ];
-  app.innerHTML = `<aside class="${expanded ? "wide" : ""}"><img width="38" src="/black.svg" alt="Black CRM">${slugs
-    .slice(0, 7)
-    .map((_, i) => nav(i))
-    .join(
-      "",
-    )}<div class="push"></div>${B(expanded ? esc(t("help")) : "", "help", "circle-help", "", t("help")) + nav(7) + B(avatar(), "profile", "", "portrait", t("profile"))}</aside>
+  app.innerHTML = `<aside class="k-side ${expanded ? "wide" : ""}">
+    <button type="button" class="k-brand" data-a="${db.demo ? "go:0" : "workspaces"}">
+      <img width="30" src="/black.svg" alt="BLACK">
+      ${expanded ? `<span class="k-brand-txt"><b>BLACK CRM</b><small>${esc(db.workspace.name)}</small></span>` : ""}
+    </button>
+    <nav class="k-nav">
+      ${mainGroup}
+      ${expanded ? `<div class="nav-grp">${ru ? "Инструменты" : "Tools"}</div>` : '<div class="nav-sep"></div>'}
+      ${toolsGroup}
+    </nav>
+    <div class="push"></div>
+    <div class="k-foot">
+      ${navBtn(t("help"), "help", "circle-help", false)}
+      ${navBtn(pageName(7), "go:7", icons[7], page === 7)}
+      <button type="button" class="k-user" data-a="profile" title="${esc(t("profile"))}">
+        ${avatar()}
+        ${expanded ? `<span class="k-user-txt"><b>${esc(db.name)}</b><small>${esc(t("role_" + db.me.role) || db.me.role)}</small></span>` : ""}
+      </button>
+    </div>
+  </aside>
 <main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings][page]()}</article></main>`;

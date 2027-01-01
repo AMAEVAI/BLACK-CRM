@@ -2852,3 +2852,221 @@ dialog:has(.calc-view) {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* Khyro-style grouped left sidebar */
+aside.k-side {
+  width: 64px;
+  min-width: 64px;
+  background: #f9fafb;
+  border: 1px solid #e7e8ec;
+  border-radius: 18px;
+  padding: 12px 10px;
+  gap: 8px;
+  align-items: stretch;
+  transition: width 0.18s ease, min-width 0.18s ease;
+}
+aside.k-side.wide {
+  width: 232px;
+  min-width: 232px;
+  padding: 14px 12px;
+}
+.k-brand {
+  width: 100% !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px !important;
+  min-height: 44px;
+  border-radius: 12px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: left;
+}
+aside.k-side.wide .k-brand {
+  justify-content: flex-start;
+  padding: 6px 8px !important;
+}
+.k-brand:hover {
+  background: #eef0f4 !important;
+}
+.k-brand-txt {
+  display: grid;
+  min-width: 0;
+  line-height: 1.2;
+}
+.k-brand-txt b {
+  font-size: 13px;
+  color: #111318;
+  letter-spacing: -0.02em;
+}
+.k-brand-txt small {
+  font-size: 11px;
+  color: #747882;
+  margin: 1px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-nav {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+}
+.nav-grp {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8c909b;
+  padding: 14px 10px 4px;
+}
+.nav-sep {
+  height: 1px;
+  background: #e7e8ec;
+  margin: 8px 6px;
+}
+aside.k-side .nav-it {
+  width: 100% !important;
+  min-height: 36px;
+  padding: 0 10px !important;
+  border-radius: 10px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: transparent;
+  box-shadow: none;
+  color: #4f525c;
+  font-size: 13px;
+  font-weight: 500;
+  position: relative;
+}
+aside.k-side.wide .nav-it {
+  justify-content: flex-start;
+}
+aside.k-side .nav-it:hover {
+  background: #eef0f4;
+  color: #111318;
+  box-shadow: none;
+}
+aside.k-side .nav-it.active {
+  background: #eceef2;
+  color: #111318;
+  font-weight: 560;
+}
+.nav-txt {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-badge {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e5e7ec;
+  color: #2f323b;
+  line-height: 1.25;
+}
+.nav-badge.red {
+  background: #fdebec;
+  color: #b42334;
+}
+.nav-badge.orange {
+  background: #fff2e2;
+  color: #b5540c;
+}
+.nav-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #dc2626;
+}
+.nav-dot.orange {
+  background: #f97316;
+}
+.k-foot {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid #e7e8ec;
+}
+.k-user {
+  width: 100% !important;
+  min-height: 44px;
+  padding: 6px !important;
+  margin-top: 4px;
+  border-radius: 12px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: left;
+}
+aside.k-side.wide .k-user {
+  justify-content: flex-start;
+  padding: 6px 8px !important;
+}
+.k-user:hover {
+  background: #eef0f4 !important;
+}
+.k-user-txt {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.k-user-txt b {
+  font-size: 12.5px;
+  color: #111318;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-user-txt small {
+  font-size: 10.5px;
+  color: #7c808b;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  aside.k-side,
+  aside.k-side.wide {
+    width: auto;
+    min-width: 0;
+    flex-direction: row;
+    padding: 4px 6px;
+    border-radius: 18px;
+  }
+  aside.k-side .k-brand,
+  aside.k-side .k-foot,
+  aside.k-side .nav-grp,
+  aside.k-side .nav-sep,
+  aside.k-side .nav-txt,
+  aside.k-side .nav-badge,
+  aside.k-side .push {
+    display: none;
+  }
+  aside.k-side .k-nav {
+    display: flex;
+    flex: 1;
+    gap: 2px;
+    margin: 0;
+    overflow-x: auto;
+  }
+  aside.k-side .nav-it {
+    min-width: 44px;
+    flex: 1;
+    padding: 0 !important;
+  }
+}
