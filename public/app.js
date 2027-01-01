@@ -391,42 +391,74 @@ function lpPreviewData(id, ru) {
   return data[id] || data.installments;
 }
 
+function lpSpark(id) {
+  const series = {
+    installments: [38, 44, 52, 49, 63, 71, 68, 84, 79, 92],
+    fashion: [28, 56, 42, 68, 51, 79, 64, 73, 88, 95],
+    auto_sales: [45, 30, 62, 55, 80, 48, 70, 86, 60, 91],
+    auto_service: [50, 58, 54, 65, 62, 74, 70, 78, 84, 89],
+    agency: [32, 40, 38, 60, 56, 72, 69, 82, 85, 90],
+    saas: [22, 31, 39, 48, 56, 64, 73, 80, 88, 96],
+  }[id] || [35, 45, 55, 60, 72, 78, 85, 90];
+  const w = 100, h = 24, step = w / (series.length - 1);
+  const pts = series.map((v, i) => `${(i * step).toFixed(1)},${(h - 2 - (v / 100) * (h - 5)).toFixed(1)}`);
+  const area = `M0,${h} L${pts.join(" L")} L${w},${h} Z`;
+  return `<svg class="lp-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <path d="${area}" fill="#111318" fill-opacity=".06"/>
+    <polyline points="${pts.join(" ")}" fill="none" stroke="#111318" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+function lpWinFoot(id) {
+  return (
+    {
+      installments: "Калькулятор без % · График платежей · Напоминания WhatsApp · Договор PDF",
+      fashion: "Каналы продаж · Размеры и артикулы · Повторные клиенты · Доставка",
+      auto_sales: "VIN и пробег · Задаток и трейд-ин · Тип оплаты · Быстрые статусы",
+      auto_service: "Госномер / VIN · Запчасти · Статус ремонта · Следующее ТО",
+      agency: "Бриф и КП · Договоры и ретейнеры · Команда · Отчёты PDF",
+      saas: "Демо и триал · Места и тарифы · Рейтинг клиентов · Роли и доступ",
+    }[id] || ""
+  );
+}
+
 function landing() {
   db = null;
   modal.close();
   const ru = I18N.get() === "ru";
   const pv = lpPreviewData(lpPreset, ru);
+  const laneDots = ["#7c7f8a", "#2563eb", "#16a34a"];
   const plans = [
-    [t("lp_plan_free"), ru ? "0 ₽" : "$0", t("lp_plan_free_d")],
-    [t("lp_plan_pro"), (ru ? "1 900 ₽" : "$19") + t("lp_mo"), t("lp_plan_pro_d")],
-    [t("lp_plan_team"), (ru ? "4 900 ₽" : "$49") + t("lp_mo"), t("lp_plan_team_d")],
+    [t("lp_plan_free"), ru ? "0 ₽" : "$0", ru ? "1 бизнес · Ядро CRM" : "1 workspace · Core CRM", false],
+    [t("lp_plan_pro"), (ru ? "1 900 ₽" : "$19") + t("lp_mo"), ru ? "5 мест · Правила и PDF" : "5 seats · Rules & PDF", true],
+    [t("lp_plan_team"), (ru ? "4 900 ₽" : "$49") + t("lp_mo"), ru ? "Безлимит · AI и API" : "Unlimited · AI & API", false],
   ];
   app.innerHTML = `<div class="lp">
-    <div class="lp-shell">
+    <div class="lp-top-wrap">
       <header class="lp-top">
-        <div class="lp-brand"><img src="/black.svg" width="28" alt="BLACK"><span>BLACK CRM</span></div>
+        <div class="lp-brand"><img src="/black.svg" width="26" alt="BLACK"><span>BLACK CRM</span></div>
         <div class="tools">${langSwitch()}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-ghost")}${B(esc(t("lp_cta_start")), "authmode:signup", "", "lp-primary")}</div>
       </header>
+    </div>
 
-      <main class="lp-main">
-        <section class="lp-left">
+    <div class="lp-body">
+      <div class="lp-main">
+        <div class="lp-left">
           <div class="lp-copy">
             <h1>${esc(t("lp_title"))}</h1>
             <p>${esc(t("lp_sub"))}</p>
             <div class="lp-ctas">${B(esc(t("lp_cta_start")), "starttpl:" + lpPreset, "", "lp-primary lp-lg")}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-outline lp-lg")}</div>
           </div>
 
-          <div class="lp-niche-wrap">
-            <div class="lp-niche-tabs" role="tablist">
-              ${LP_TEMPLATES.map((id) =>
-                B(
-                  esc(t("tpl_" + id)),
-                  "lppreset:" + id,
-                  "",
-                  id === lpPreset ? "active" : "",
-                ),
-              ).join("")}
-            </div>
+          <div class="lp-niche-tabs" role="tablist">
+            ${LP_TEMPLATES.map((id) =>
+              B(
+                esc(t("tpl_" + id)),
+                "lppreset:" + id,
+                "",
+                id === lpPreset ? "active" : "",
+              ),
+            ).join("")}
           </div>
 
           <div class="lp-steps">
@@ -434,40 +466,48 @@ function landing() {
             <div><span class="num">02</span><b>${esc(t("lp_step2_t"))}</b><small>${esc(t("lp_step2_d"))}</small></div>
             <div><span class="num">03</span><b>${esc(t("lp_step3_t"))}</b><small>${esc(t("lp_step3_d"))}</small></div>
           </div>
-        </section>
+        </div>
 
-        <section class="lp-win" aria-label="Workspace preview">
-          <div class="lp-win-head">
-            <div class="lp-win-title"><span class="lp-dot"></span><b>${esc(pv.ws)}</b><small>${esc(t("tpl_" + lpPreset))}</small></div>
+        <div class="lp-win" aria-label="Workspace preview">
+          <div class="lp-chrome">
+            <div class="lp-dots"><i></i><i></i><i></i></div>
+            <div class="lp-addr"><span class="lp-dot"></span><b>${esc(pv.ws)}</b><span>/</span><small>${esc(t("tpl_" + lpPreset))}</small></div>
             ${B(esc(t("lp_use_tpl")), "starttpl:" + lpPreset, "", "lp-win-cta")}
           </div>
           <div class="lp-win-metrics">
-            ${pv.metrics.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}
+            ${pv.metrics.map(([k, v], i) => `<div class="lp-m-cell"><div class="lp-m-top"><small>${esc(k)}</small>${i === 0 ? lpSpark(lpPreset) : ""}</div><b>${esc(v)}</b></div>`).join("")}
           </div>
-          <div class="lp-win-board" key="${esc(lpPreset)}">
+          <div class="lp-win-board">
             ${pv.lanes
               .map(
-                ([name, cnt, cards]) => `<div class="lp-win-lane">
-                  <div class="lp-win-lane-h"><span>${esc(name)}</span><em>${esc(cnt)}</em></div>
+                ([name, cnt, cards], li) => `<div class="lp-win-lane">
+                  <div class="lp-win-lane-h"><span class="lp-lh-l"><i class="lp-ldot" style="background:${laneDots[li] || "#7c7f8a"}"></i>${esc(name)}</span><em>${esc(cnt)}</em></div>
                   ${cards
                     .map(
                       ([title, meta, amt], idx) =>
-                        `<div class="lp-win-card" style="--d:${idx * 55}ms"><b>${esc(title)}</b><small>${esc(meta)}</small><strong>${esc(amt)}</strong></div>`,
+                        `<div class="lp-win-card" style="--d:${(li * 2 + idx) * 40}ms">
+                          <b>${esc(title)}</b>
+                          <small>${esc(meta)}</small>
+                          <div class="lp-wc-foot"><strong>${esc(amt)}</strong><span class="lp-wc-bar"><i style="width:${li === 2 ? 100 : li === 1 ? (idx === 0 ? 66 : 50) : 20}%"></i></span></div>
+                        </div>`,
                     )
                     .join("")}
                 </div>`,
               )
               .join("")}
           </div>
-        </section>
-      </main>
+          <div class="lp-win-foot">${esc(lpWinFoot(lpPreset))}</div>
+        </div>
+      </div>
+    </div>
 
+    <div class="lp-bar-wrap">
       <footer class="lp-bar">
         <div class="lp-bar-plans">
           ${plans
             .map(
-              ([n, price, desc]) =>
-                `<button type="button" class="lp-tier" data-a="starttpl:${esc(lpPreset)}"><span><b>${esc(n)}</b><small>${esc(desc)}</small></span><em>${esc(price)}</em></button>`,
+              ([n, price, desc, feat]) =>
+                `<button type="button" class="lp-tier ${feat ? "featured" : ""}" data-a="starttpl:${esc(lpPreset)}"><span><b>${esc(n)}</b><small>${esc(desc)}</small></span><em>${esc(price)}</em></button>`,
             )
             .join("")}
         </div>
