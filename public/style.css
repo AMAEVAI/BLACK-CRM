@@ -3561,3 +3561,14 @@ dialog:has(.cs-grid) {
     transform: translateY(-50%) translateX(0);
   }
 }
+
+/* Architectural dot-grid background inside CRM workspace (matching landing page) */
+body {
+  background:
+    radial-gradient(ellipse 65% 45% at 72% 18%, rgba(255, 255, 255, 0.7), transparent 70%),
+    radial-gradient(#dfe2e8 0.9px, transparent 0.9px) 0 0 / 22px 22px,
+    #f7f8fa;
+}
+main {
+  background: transparent;
+}
