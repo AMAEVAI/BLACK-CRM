@@ -160,6 +160,7 @@ function csv(data) {
 let taskFilter = "Open",
   jobFilter = "All",
   payQuery = "",
+  lpPreset = "installments",
   dragDeal = null,
   authMode = "landing",
   signupTpl = "installments",
@@ -230,74 +231,196 @@ function showInvite(message = "") {
 function empty(text, action = "") {
   return `<div class="empty">${I("layers", 26)}<p>${text}</p>${action}</div>`;
 }
+function lpPreviewData(id, ru) {
+  const data = {
+    installments: {
+      ws: ru ? "Рассрочка Про" : "Installments Desk",
+      cur: ru ? "₽" : "$",
+      metrics: ru
+        ? [["Портфель", "4 820 000 ₽"], ["Активных", "64"], ["Просрочка", "2"]]
+        : [["Portfolio", "$84,200"], ["Active plans", "64"], ["Overdue", "2"]],
+      lanes: ru
+        ? [
+            ["Заявка", "2", [["iPhone 16 Pro", "12 мес. · взнос 20 000 ₽", "129 000 ₽"], ["Спальня Nordic", "6 мес. · поручитель", "185 000 ₽"]]],
+            ["Выплачивает", "3", [["MacBook Air M3", "Платёж 14 янв.", "118 000 ₽"], ["Диван Oslo", "Платёж 18 янв.", "94 000 ₽"]]],
+            ["Закрыта", "1", [["Samsung S24", "Оплачено полностью", "89 000 ₽"]]],
+          ]
+        : [
+            ["Application", "2", [["iPhone 16 Pro", "12 mo · $200 down", "$1,290"], ["Sofa Nordic", "6 mo · guarantor", "$1,850"]]],
+            ["Paying", "3", [["MacBook Air M3", "Due Jan 14", "$1,180"], ["Dining Set", "Due Jan 18", "$940"]]],
+            ["Paid off", "1", [["Galaxy S24", "Settled in full", "$890"]]],
+          ],
+    },
+    fashion: {
+      ws: ru ? "Бутик Lumiere" : "Lumiere Apparel",
+      cur: ru ? "₽" : "$",
+      metrics: ru
+        ? [["За 30 дней", "940 500 ₽"], ["Заказы", "118"], ["Повторных", "41%"]]
+        : [["30d sales", "$18,900"], ["Orders", "118"], ["Repeat", "41%"]],
+      lanes: ru
+        ? [
+            ["Запрос", "2", [["Пальто шерсть S", "Instagram · Москва", "16 900 ₽"], ["Набор ухода SPF", "Telegram · СПб", "6 400 ₽"]]],
+            ["Сборка", "2", [["Кроссовки Runner", "СДЭК · 42 размер", "12 500 ₽"], ["Платье Linen", "Постоянный клиент", "14 200 ₽"]]],
+            ["Выкуплен", "1", [["Сыворотка C+", "Оплачено картой", "4 900 ₽"]]],
+          ]
+        : [
+            ["Inquiry", "2", [["Wool Coat S", "Instagram · NYC", "$220"], ["SPF Skincare Set", "WhatsApp · LA", "$86"]]],
+            ["Packing", "2", [["Runner 42", "Express courier", "$165"], ["Linen Dress", "Repeat buyer", "$180"]]],
+            ["Delivered", "1", [["Vitamin C Serum", "Paid online", "$64"]]],
+          ],
+    },
+    auto_sales: {
+      ws: ru ? "Автомаркет" : "Apex Motors",
+      cur: ru ? "₽" : "$",
+      metrics: ru
+        ? [["В сделках", "14.2M ₽"], ["Осмотров", "9"], ["Продано", "4"]]
+        : [["Open value", "$214,000"], ["Viewings", "9"], ["Sold", "4"]],
+      lanes: ru
+        ? [
+            ["Заявка", "2", [["Toyota Camry 2021", "42 тыс. км · наличные", "2 850 000 ₽"], ["BMW X3 2020", "Рассрочка · трейд-ин", "3 690 000 ₽"]]],
+            ["Задаток", "1", [["Kia K5 2022", "VIN проверен · 50k задаток", "2 490 000 ₽"]]],
+            ["Продано", "1", [["Hyundai Tucson", "Выдано 28 дек.", "2 920 000 ₽"]]],
+          ]
+        : [
+            ["Lead", "2", [["Toyota Camry '21", "26k mi · cash", "$28,500"], ["BMW X3 '20", "Finance · trade-in", "$36,900"]]],
+            ["Deposit", "1", [["Kia K5 '22", "VIN cleared · $1k hold", "$24,900"]]],
+            ["Sold", "1", [["Hyundai Tucson", "Delivered Dec 28", "$29,200"]]],
+          ],
+    },
+    auto_service: {
+      ws: ru ? "Гараж №1" : "Garage One",
+      cur: ru ? "₽" : "$",
+      metrics: ru
+        ? [["В работе", "7 авто"], ["Выручка", "680 000 ₽"], ["ТО в янв.", "19"]]
+        : [["In bay", "7 cars"], ["30d revenue", "$14,800"], ["Service due", "19"]],
+      lanes: ru
+        ? [
+            ["Диагностика", "2", [["Audi Q7 · A777AA", "Подвеска · 118k км", "24 000 ₽"], ["VW Polo · E412KX", "Ошибка двигателя", "8 500 ₽"]]],
+            ["В работе", "2", [["Mercedes E200", "Запчасти пришли", "46 000 ₽"], ["Skoda Octavia", "ТО-60 + тормоза", "31 000 ₽"]]],
+            ["Готово", "1", [["Lexus RX350", "Ожидает выдачи", "52 000 ₽"]]],
+          ]
+        : [
+            ["Diagnostics", "2", [["Audi Q7 · K92-AX", "Suspension · 73k mi", "$640"], ["VW Golf · B41-TZ", "Check engine scan", "$180"]]],
+            ["In repair", "2", [["Mercedes E200", "Parts arrived", "$1,250"], ["Skoda Octavia", "Service + brakes", "$820"]]],
+            ["Ready", "1", [["Lexus RX350", "Waiting pickup", "$1,140"]]],
+          ],
+    },
+    agency: {
+      ws: ru ? "Студия Форма" : "Forma Studio",
+      cur: ru ? "₽" : "$",
+      metrics: ru
+        ? [["В работе", "2.1M ₽"], ["Проекты", "11"], ["Ретейнеры", "6"]]
+        : [["Pipeline", "$46,500"], ["Projects", "11"], ["Retainers", "6"]],
+      lanes: ru
+        ? [
+            ["Бриф", "2", [["Редизайн сайта", "Проект · финтех", "420 000 ₽"], ["Таргет + CRM", "Ретейнер · 3 мес.", "180 000 ₽"]]],
+            ["Договор", "1", [["Брендбук Loft", "Согласование счёта", "350 000 ₽"]]],
+            ["Успех", "1", [["Запуск e-com", "Предоплата 50%", "540 000 ₽"]]],
+          ]
+        : [
+            ["Discovery", "2", [["Web redesign", "Project · fintech", "$14,000"], ["Growth retainer", "3 mo · paid ads", "$6,500"]]],
+            ["Contract", "1", [["Brand system", "Invoice review", "$9,800"]]],
+            ["Won", "1", [["Store launch", "50% deposit paid", "$16,200"]]],
+          ],
+    },
+    saas: {
+      ws: "Metric Cloud",
+      cur: "$",
+      metrics: [["MRR", "$48,200"], ["Accounts", "32"], ["Health", "94"]],
+      lanes: [
+        ["Demo", "2", [["Aster Works", "Pro · 25 seats", "$1,900/mo"], ["Vela Labs", "Enterprise · Annual", "$4,800/mo"]]],
+        ["Trial", "2", [["Orbit Supply", "Day 9 of 14", "$950/mo"], ["Tideway", "Security review", "$2,400/mo"]]],
+        ["Won", "1", [["Cedar Data", "Annual invoice", "$11,400"]]],
+      ],
+    },
+  };
+  return data[id] || data.installments;
+}
+
 function landing() {
   db = null;
   modal.close();
   const ru = I18N.get() === "ru";
-  const cur = ru ? "₽" : "$";
-  const rev = ru ? "4.8M" : "48.2K";
+  const pv = lpPreviewData(lpPreset, ru);
   const plans = [
-    [t("lp_plan_free"), ru ? "0 ₽" : "$0", t("lp_plan_free_d"), "green", "Trial"],
-    [t("lp_plan_pro"), (ru ? "1 900 ₽" : "$19") + t("lp_mo"), t("lp_plan_pro_d"), "purple", "Pro"],
-    [t("lp_plan_team"), (ru ? "4 900 ₽" : "$49") + t("lp_mo"), t("lp_plan_team_d"), "blue", "Team"],
+    [t("lp_plan_free"), ru ? "0 ₽" : "$0", t("lp_plan_free_d")],
+    [t("lp_plan_pro"), (ru ? "1 900 ₽" : "$19") + t("lp_mo"), t("lp_plan_pro_d")],
+    [t("lp_plan_team"), (ru ? "4 900 ₽" : "$49") + t("lp_mo"), t("lp_plan_team_d")],
   ];
   app.innerHTML = `<div class="lp">
     <div class="lp-shell">
       <header class="lp-top">
-        <div class="lp-brand"><img src="/black.svg" width="32" alt="BLACK"><span>BLACK CRM</span></div>
-        <div class="tools">${langSwitch()}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-ghost")}${B(esc(t("lp_cta_start")), "authmode:signup", "arrow-right", "dark")}</div>
+        <div class="lp-brand"><img src="/black.svg" width="28" alt="BLACK"><span>BLACK CRM</span></div>
+        <div class="tools">${langSwitch()}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-ghost")}${B(esc(t("lp_cta_start")), "authmode:signup", "", "lp-primary")}</div>
       </header>
-      <div class="lp-bento">
-        <section class="lp-card lp-hero">
-          <span class="lp-badge">${I("sparkles", 13)} ${esc(t("lp_badge"))}</span>
-          <h1>${esc(t("lp_title"))}</h1>
-          <p>${esc(t("lp_sub"))}</p>
-          <div class="lp-ctas">${B(esc(t("lp_cta_start")), "authmode:signup", "arrow-right", "dark lp-btn-lg")}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-btn-lg")}</div>
-        </section>
-        <section class="lp-card lp-preview">
-          <div class="row"><div><h3>${esc(t("lp_preview_title"))}</h3><small>${esc(t("lp_preview_sub"))}</small></div>${pill("Live", "green")}</div>
-          <div class="lp-mini-kpis">
-            <div><small>${esc(t("lp_kpi_rev"))}</small><b>${cur}${rev}</b></div>
-            <div><small>${esc(t("lp_kpi_acc"))}</small><b>32</b></div>
-            <div><small>${esc(t("lp_kpi_hp"))}</small><b>94%</b></div>
+
+      <main class="lp-main">
+        <section class="lp-left">
+          <div class="lp-copy">
+            <h1>${esc(t("lp_title"))}</h1>
+            <p>${esc(t("lp_sub"))}</p>
+            <div class="lp-ctas">${B(esc(t("lp_cta_start")), "starttpl:" + lpPreset, "", "lp-primary lp-lg")}${B(esc(t("lp_cta_login")), "authmode:login", "", "lp-outline lp-lg")}</div>
           </div>
-          <div class="lp-mini-bars">
-            <i style="height:38%"></i><i style="height:56%"></i><i style="height:48%"></i><i style="height:74%"></i><i style="height:64%"></i><i style="height:88%"></i><i style="height:100%" class="hi"></i>
+
+          <div class="lp-niche-wrap">
+            <div class="lp-niche-tabs" role="tablist">
+              ${LP_TEMPLATES.map((id) =>
+                B(
+                  esc(t("tpl_" + id)),
+                  "lppreset:" + id,
+                  "",
+                  id === lpPreset ? "active" : "",
+                ),
+              ).join("")}
+            </div>
           </div>
-          <div class="lp-mini-strip"><i style="flex:5;background:#8a70ff"></i><i style="flex:3;background:#6595ff"></i><i style="flex:2;background:#f99736"></i><i style="flex:4;background:#46c477"></i></div>
-        </section>
-        <section class="lp-card lp-who">
-          ${head(esc(t("lp_who_title")), "", esc(t("lp_who_sub")))}
-          <div class="lp-tpls">${LP_TEMPLATES.map((id) =>
-            B(
-              `<b>${esc(t("tpl_" + id))}</b><small>${esc(t("tpl_" + id + "_desc"))}</small>`,
-              "starttpl:" + id,
-              "",
-              "lp-tpl",
-            ),
-          ).join("")}</div>
-        </section>
-        <section class="lp-card lp-how">
-          ${head(esc(t("lp_how_title")))}
+
           <div class="lp-steps">
-            <div><span>01</span><div><b>${esc(t("lp_step1_t"))}</b><small>${esc(t("lp_step1_d"))}</small></div></div>
-            <div><span>02</span><div><b>${esc(t("lp_step2_t"))}</b><small>${esc(t("lp_step2_d"))}</small></div></div>
-            <div><span>03</span><div><b>${esc(t("lp_step3_t"))}</b><small>${esc(t("lp_step3_d"))}</small></div></div>
+            <div><span class="num">01</span><b>${esc(t("lp_step1_t"))}</b><small>${esc(t("lp_step1_d"))}</small></div>
+            <div><span class="num">02</span><b>${esc(t("lp_step2_t"))}</b><small>${esc(t("lp_step2_d"))}</small></div>
+            <div><span class="num">03</span><b>${esc(t("lp_step3_t"))}</b><small>${esc(t("lp_step3_d"))}</small></div>
           </div>
         </section>
-        <section class="lp-card lp-plans">
-          ${head(esc(t("lp_plan_title")), "", esc(t("lp_plan_sub")))}
-          <div class="lp-plan-list">${plans.map(([n, price, desc, col]) =>
-            `<div class="lp-plan"><div><b>${esc(n)}</b><small>${esc(desc)}</small></div>${pill(price, col)}</div>`,
-          ).join("")}</div>
-          <small class="lp-note">${I("shield-check", 13)} ${esc(t("lp_plan_note"))}</small>
+
+        <section class="lp-win" aria-label="Workspace preview">
+          <div class="lp-win-head">
+            <div class="lp-win-title"><span class="lp-dot"></span><b>${esc(pv.ws)}</b><small>${esc(t("tpl_" + lpPreset))}</small></div>
+            ${B(esc(t("lp_use_tpl")), "starttpl:" + lpPreset, "", "lp-win-cta")}
+          </div>
+          <div class="lp-win-metrics">
+            ${pv.metrics.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}
+          </div>
+          <div class="lp-win-board" key="${esc(lpPreset)}">
+            ${pv.lanes
+              .map(
+                ([name, cnt, cards]) => `<div class="lp-win-lane">
+                  <div class="lp-win-lane-h"><span>${esc(name)}</span><em>${esc(cnt)}</em></div>
+                  ${cards
+                    .map(
+                      ([title, meta, amt], idx) =>
+                        `<div class="lp-win-card" style="--d:${idx * 55}ms"><b>${esc(title)}</b><small>${esc(meta)}</small><strong>${esc(amt)}</strong></div>`,
+                    )
+                    .join("")}
+                </div>`,
+              )
+              .join("")}
+          </div>
         </section>
-      </div>
-      <footer class="lp-foot">
-        <span>${I("layers", 13)} ${esc(t("lp_foot_1"))}</span>
-        <span>${I("lock", 13)} ${esc(t("lp_foot_2"))}</span>
-        <span>${I("globe", 13)} ${esc(t("lp_foot_3"))}</span>
-        <span>${I("download", 13)} ${esc(t("lp_foot_4"))}</span>
+      </main>
+
+      <footer class="lp-bar">
+        <div class="lp-bar-plans">
+          ${plans
+            .map(
+              ([n, price, desc]) =>
+                `<button type="button" class="lp-tier" data-a="starttpl:${esc(lpPreset)}"><span><b>${esc(n)}</b><small>${esc(desc)}</small></span><em>${esc(price)}</em></button>`,
+            )
+            .join("")}
+        </div>
+        <div class="lp-bar-meta">
+          <span>${esc(t("lp_plan_note"))}</span>
+          <small>${esc(t("lp_meta_left"))}</small>
+        </div>
       </footer>
     </div>
   </div>`;
@@ -1259,6 +1382,11 @@ async function action(key) {
   if (a === "authmode") {
     authMode = s;
     login();
+    return;
+  }
+  if (a === "lppreset") {
+    lpPreset = s;
+    landing();
     return;
   }
   if (a === "starttpl") {
