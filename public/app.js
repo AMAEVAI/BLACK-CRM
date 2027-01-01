@@ -381,7 +381,7 @@ async function commit(path, data = {}, after) {
 function go(i) {
   page = i;
   query = "";
-  expanded = false;
+  if (window.innerWidth <= 900) expanded = false;
   location.hash = slugs[i];
   render();
   window.scrollTo(0, 0);
