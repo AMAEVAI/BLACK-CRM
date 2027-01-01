@@ -1519,18 +1519,38 @@ async function api(req, env) {
     const expires = now() + 300;
     const codeHash = await sha256(`${code}:${phone}:${expires}`);
     if (channel === "sms") {
+      const to = phone.replace("+", "");
+      const params = new URLSearchParams({
+        api_id: env.SMSRU_API_KEY,
+        to,
+        msg: `Код входа в BLACK CRM: ${code}`,
+        json: "1",
+      });
+      const clientIp = req.headers.get("CF-Connecting-IP");
+      if (clientIp) params.set("ip", clientIp);
+      if (env.SMSRU_FROM) params.set("from", env.SMSRU_FROM);
+      if (env.SMSRU_TEST === "1") params.set("test", "1");
       const resp = await fetch("https://sms.ru/sms/send", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          api_id: env.SMSRU_API_KEY,
-          to: phone.replace("+", ""),
-          msg: `Код входа в BLACK CRM: ${code}`,
-          json: "1",
-        }),
+        body: params,
       });
       const out = await resp.json();
-      check(out?.status === "OK", "Не удалось отправить SMS. Проверьте баланс SMS.ru.", 502);
+      const smsItem = out?.sms?.[to];
+      const smsErr = (sc) =>
+        ({
+          201: "Недостаточно средств на балансе SMS.ru.",
+          202: "Неверно указан номер телефона.",
+          204: "Имя отправителя (SMSRU_FROM) не одобрено в SMS.ru.",
+          206: "Превышен дневной лимит SMS на этот номер.",
+          301: "Неверный API-ключ SMS.ru.",
+          401: "Ошибка авторизации SMS.ru.",
+        })[sc] || "Не удалось отправить SMS (код SMS.ru: " + (sc ?? "?") + ").";
+      check(
+        out?.status === "OK" && smsItem?.status === "OK",
+        smsErr(smsItem?.status_code ?? out?.status_code),
+        502,
+      );
     } else {
       const resp = await fetch("https://gatewayapi.telegram.org/sendVerificationMessage", {
         method: "POST",

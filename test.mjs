@@ -970,3 +970,102 @@ test("Telegram Tribute webhook: HMAC verification, idempotency & plan activation
   st = await api("state");
   assert.equal(st.workspace.sub_status, "canceled");
 });
+
+test("SMS.ru OTP validates per-number status, sends optional params & verifies code", async (t) => {
+  const { env } = await setup(t, {
+    SMSRU_API_KEY: "test-key",
+    SMSRU_FROM: "BLACKCRM",
+    SMSRU_TEST: "1",
+  });
+
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  let capturedBody = "";
+  let sentCode = "";
+  let mode = "item_error";
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://sms.ru/sms/send");
+    capturedBody = init.body.toString();
+    const params = new URLSearchParams(capturedBody);
+    const m = (params.get("msg") || "").match(/(\d{6})/);
+    if (m) sentCode = m[1];
+    if (mode === "item_error") {
+      return new Response(
+        JSON.stringify({
+          status: "OK",
+          status_code: 100,
+          sms: {
+            "79005556677": { status: "ERROR", status_code: 201 },
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        status: "OK",
+        status_code: 100,
+        sms: {
+          "79005556677": { status: "OK", status_code: 100, sms_id: "1-1" },
+        },
+      }),
+      { headers: { "content-type": "application/json" } },
+    );
+  };
+
+  // Case 1: top-level OK, per-number ERROR 201 -> MUST fail with 502
+  const rFail = await worker.fetch(
+    new Request(origin + "/api/auth/otp/send", {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/json",
+        "cf-connecting-ip": "1.2.3.4",
+      },
+      body: JSON.stringify({ phone: "+7 900 555-66-77", channel: "sms" }),
+    }),
+    env,
+  );
+  assert.equal(rFail.status, 502);
+  assert.match((await rFail.json()).error, /балансе SMS\.ru/);
+
+  // Case 2: per-number OK -> sends ip/from/test and verifies code cleanly
+  mode = "ok";
+  const rOk = await worker.fetch(
+    new Request(origin + "/api/auth/otp/send", {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/json",
+        "cf-connecting-ip": "1.2.3.4",
+      },
+      body: JSON.stringify({ phone: "+7 900 555-66-77", channel: "sms" }),
+    }),
+    env,
+  );
+  assert.equal(rOk.status, 200);
+  const p = new URLSearchParams(capturedBody);
+  assert.equal(p.get("ip"), "1.2.3.4");
+  assert.equal(p.get("from"), "BLACKCRM");
+  assert.equal(p.get("test"), "1");
+  assert.match(sentCode, /^\d{6}$/);
+
+  const rVer = await worker.fetch(
+    new Request(origin + "/api/auth/otp/verify", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        phone: "+7 900 555-66-77",
+        code: sentCode,
+        consent: true,
+      }),
+    }),
+    env,
+  );
+  assert.equal(rVer.status, 200);
+  const vJson = await rVer.json();
+  assert.equal(vJson.isNew, true);
+});
