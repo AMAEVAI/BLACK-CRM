@@ -1,16 +1,8 @@
-let uiTheme = localStorage.getItem("ui_theme") || "light";
-if (!["light", "dark"].includes(uiTheme)) uiTheme = "light";
-
-function applyTheme() {
-  const root = document.documentElement;
-  root.dataset.theme = uiTheme;
-  delete root.dataset.ui;
-  root.style.removeProperty("--glass-blur");
-  localStorage.setItem("ui_theme", uiTheme);
+try {
+  localStorage.removeItem("ui_theme");
   localStorage.removeItem("ui_mode");
   localStorage.removeItem("ui_blur");
-}
-applyTheme();
+} catch {}
 
 const $ = (q) => document.querySelector(q),
   app = $("#app"),
@@ -745,7 +737,7 @@ function render() {
       </button>
     </div>
   </aside>
-<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${B("", "toggletheme", uiTheme === "dark" ? "sun" : "moon", "round", uiTheme === "dark" ? "Светлая тема" : "Тёмная тема")}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
+<main><header class="row"><div class="tools">${B("", "expand", "panel-left", "square", "Toggle navigation")}<span class="crumb">${esc(t("overview"))}　/　<b>${esc(pageName(page))}</b></span>${db.demo ? "" : B(esc(db.workspace.name), "workspaces", "building-2", "ws-pill", t("switch_workspace"))}${B(esc(t("search_placeholder")) + " <kbd>⌘K</kbd>", "search", "search", "search", "Search")}</div><div class="tools">${isInstallmentMode() ? B(esc(t("calc_btn")), "opencalc", "circle-dollar-sign") : ""}${langSwitch()}${db.canDemo ? B(esc(t(db.demo ? "demo" : "live")), "space", "layers", db.demo ? "demo" : "live") : ""}${B("", "alerts", "bell", pending().length || db.tasks.some(overdue) ? "round notify" : "round", "Notifications")}${B(esc(t("ask_black")) + " <kbd>⌘J</kbd>", "go:3", "sparkles", "ai")}${B(avatar(), "profile", "", "portrait", t("profile"))}</div></header>
 ${page === 3 ? "" : `<div class="row title"><h1>${esc(titles[page])}</h1><div class="tools">${actions[page]}</div></div>`}
 <article class="p${page}">${[brief, insights, metrics, ask, agents, flows, reports, settings, clientsPage, debtorsPage][page]()}</article></main>`;
   refresh();
@@ -1717,31 +1709,10 @@ function reports() {
  )}</div>`;
 }
 
-function themeControls() {
-  return `<div class="ap-grid">
-    <div class="ap-row">
-      <small>Тема</small>
-      <div class="seg">
-        ${[["light", "Светлая"], ["dark", "Тёмная"]]
-          .map(([id, lbl]) => B(lbl, "uitheme:" + id, "", uiTheme === id ? "dark" : ""))
-          .join("")}
-      </div>
-    </div>
-  </div>`;
-}
-
 function settings() {
-  const appearanceCard = card(
-    "Оформление",
-    themeControls(),
-    "",
-    "Светлая или тёмная тема интерфейса (сохраняется на этом устройстве)",
-    "summary",
-  );
   if (db.demo)
     return (
       '<div class="two">' +
-      appearanceCard +
       card(
         t("demo"),
         `<p>${esc(t("demo_banner"))}</p>` +
@@ -1755,7 +1726,6 @@ function settings() {
       "</div>"
     );
   return `<div class="two"><div class="stack">
- ${appearanceCard}
  ${card(
    t("business_setup"),
    head(esc(db.workspace.name), pill(db.workspace.currency, "blue") + pill(t("plan_badge", { plan: db.workspace.plan }), "purple")) +
@@ -2853,20 +2823,6 @@ async function action(key) {
     return;
   }
 
-  if (a === "toggletheme") {
-    uiTheme = uiTheme === "dark" ? "light" : "dark";
-    applyTheme();
-    if (db) render();
-    else login();
-    return;
-  }
-  if (a === "uitheme") {
-    uiTheme = s;
-    applyTheme();
-    if (db) render();
-    else login();
-    return;
-  }
 
   modal.close();
   switch (a) {
